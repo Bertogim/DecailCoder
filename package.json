@@ -1,0 +1,17 @@
+{
+  "name": "decail",
+  "version": "0.1.0",
+  "description": "UI de terminal para agentes de codigo. Clon libre, abierto y sin ataduras.",
+  "type": "module",
+  "bin": {
+    "decail": "./bin/deca.js"
+  },
+  "scripts": {
+    "start": "node bin/deca.js",
+    "render-test": "node scripts/render-test.js"
+  },
+  "engines": {
+    "node": ">=18"
+  },
+  "license": "MIT"
+}

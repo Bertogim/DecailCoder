@@ -1,0 +1,845 @@
+// ---------------------------------------------------------------------------
+// app.js — aplicación principal: terminal, bucle de render, teclado y ratón
+// ---------------------------------------------------------------------------
+
+import { Screen } from './core/screen.js'
+import { parseKeys } from './core/keys.js'
+import { computeLayout, MIN_HEIGHT, MIN_WIDTH } from './ui/layout.js'
+import { renderTabbar, renderSeparator } from './ui/tabbar.js'
+import { renderMessages, moveSelection, normalizeSelection, selectedText } from './ui/messages.js'
+import { renderInput, renderPopup, movePopup } from './ui/inputbox.js'
+import { renderStatus, renderFooter } from './ui/status.js'
+import { renderOverlay, moveOverlay } from './ui/overlays.js'
+import { Store } from './state/store.js'
+import { TextBuffer } from './ui/editor.js'
+import { matchCommands, commands, runCommand, helpItems } from './commands.js'
+import { runTurn, seedWelcome, seedDemo, fileTree, Token } from './ai/fake.js'
+import { textPart, toolPart } from './state/chat.js'
+import { themes } from '../themes/index.js'
+import {
+  ENTER_ALT, EXIT_ALT, HIDE_CURSOR, SHOW_CURSOR, MOUSE_ON, MOUSE_OFF, BRACKET_PASTE_ON, BRACKET_PASTE_OFF,
+} from './core/ansi.js'
+import { truncate, strWidth } from './core/text.js'
+import { copyToClipboard } from './core/clipboard.js'
+import { renderToast } from './ui/toast.js'
+
+export class App {
+  constructor(opts = {}) {
+    this.out = opts.out || process.stdout
+    this.in = opts.stdin || process.stdin
+    this.screen = new Screen(this.out, { use256: !!opts.use256 })
+    this.store = new Store()
+
+    // tema inicial desde CLI: --theme=nord
+    const themeArg = (opts.args || []).find((a) => a.startsWith('--theme='))
+    if (themeArg) this.store.setTheme(themeArg.split('=')[1])
+
+    this.buffer = new TextBuffer('')
+    this.history = []
+    this.historyIndex = -1
+    this.frame = 0
+    this.token = null
+    this.popup = null
+    this.tabZones = []
+    this.inputLines = 1
+    this.tokens = 0
+    this.context = 0
+    this.timer = null
+    this.running = false
+    this.queue = []
+
+    // selección de texto con el ratón y arrastre de la barra de scroll
+    this.msgView = null
+    this.scrollDrag = false
+    this.selecting = false
+    this.popupZones = []
+    this.toast = null
+    this.toastTimer = null
+    // función de copia (se puede sustituir en pruebas)
+    this.copier = copyToClipboard
+  }
+
+  // ------------------------------------------------------------------ ciclo
+
+  async start() {
+    this.seedChats()
+    this.out.write(ENTER_ALT + HIDE_CURSOR + BRACKET_PASTE_ON)
+    if (this.in.isTTY && this.in.setRawMode) this.in.setRawMode(true)
+    this.in.resume()
+    this.enableMouse()
+    this.running = true
+
+    this.rest = ''
+    this.in.on('data', this.onData)
+    this.out.on?.('resize', this.onResize)
+
+    this.render()
+    return this
+  }
+
+  seedChats() {
+    // dos workspaces para ver el color y el par/impar de las pestañas
+    this.store.ensureWorkspace('decail')
+    const a = this.store.newChat({ title: 'bienvenida', agent: 'build' })
+    seedWelcome(a)
+    const b = this.store.newChat({ title: 'revisar tabbar', agent: 'build' })
+    seedDemo(b)
+    const c = this.store.newChat({ title: 'fix cursor', agent: 'plan' })
+    c.system('el parpadeo del cursor vuelve al redimensionar', 'info')
+
+    this.store.ensureWorkspace('api-gateway')
+    const d = this.store.newChat({ title: 'endpoint /v2/users', agent: 'build' })
+    d.user('añade paginado al listado')
+    d.assistant([
+      textPart('Listo, con `cursor` + `limit`. Devuelvo un diff.'),
+      toolPart({ name: 'edit', title: 'src/routes/users.js', status: 'ok', meta: '+8 -2' }),
+    ])
+
+    this.store.ensureWorkspace('decail')
+    this.store.activate(0)
+  }
+
+  enableMouse() {
+    if (this.in.isTTY) this.out.write(MOUSE_ON)
+  }
+
+  disableMouse() {
+    if (this.in.isTTY) this.out.write(MOUSE_OFF)
+  }
+
+  destroy() {
+    this.running = false
+    if (this.timer) clearInterval(this.timer)
+    this.in.off('data', this.onData)
+    this.out.off?.('resize', this.onResize)
+    this.in.pause?.()
+    if (this.in.isTTY && this.in.setRawMode) this.in.setRawMode(false)
+    this.disableMouse()
+    this.out.write(SHOW_CURSOR + BRACKET_PASTE_OFF + EXIT_ALT)
+  }
+
+  quit() {
+    this.destroy()
+    if (this.onQuit) this.onQuit()
+    process.exit(0)
+  }
+
+  // ------------------------------------------------------------------ tamaño
+
+  get size() {
+    const cols = this.out.columns || 80
+    const rows = this.out.rows || 24
+    return { w: cols, h: rows }
+  }
+
+  onResize = () => {
+    this.render()
+  }
+
+  // ------------------------------------------------------------------ render
+
+  scheduleRender() {
+    if (!this.running) return
+    this.render()
+  }
+
+  emit() {
+    this.scheduleRender()
+    this.ensureTimer()
+  }
+
+  /** Timer del spinner mientras hay streaming */
+  ensureTimer() {
+    const busy = this.store.chats.some((c) => c.busy)
+    if (busy && !this.timer) {
+      this.timer = setInterval(() => {
+        this.frame += 1
+        this.render()
+      }, 90)
+    } else if (!busy && this.timer) {
+      clearInterval(this.timer)
+      this.timer = null
+      this.render()
+    }
+  }
+
+  render() {
+    if (!this.running) return
+    this.frame += this.store.chats.some((c) => c.busy) ? 1 : 0
+    const { w, h } = this.size
+    const t = this.store.theme
+
+    // pantalla demasiado pequeña: aviso en lugar de romper el layout
+    if (h < MIN_HEIGHT || w < MIN_WIDTH) {
+      const s = this.screen
+      s.begin(w, h)
+      s.clear({ bg: t.base.bg })
+      const msg = `necesito ${MIN_WIDTH}x${MIN_HEIGHT} — tengo ${w}x${h}`
+      s.text(0, Math.floor(h / 2), msg, { fg: t.msgTool.err, bold: true }, w)
+      s.flush()
+      return
+    }
+
+    const chat = this.store.active
+    const layout = computeLayout(w, h, this.inputLines, 1)
+
+    const s = this.screen
+    s.begin(layout.width, layout.height)
+    s.clear({ bg: t.base.bg })
+
+    this.tabZones = renderTabbar(s, t, layout.tabbar, this.store, { spinnerFrame: this.frame })
+    renderSeparator(s, t, layout.separator)
+    this.msgRender = renderMessages(s, t, layout.messages, chat)
+    this.msgView = this.msgRender ? this.msgRender.view : null
+    renderStatus(s, t, layout.status, {
+      streaming: !!chat?.busy,
+      label: this.statusText,
+      spinner: this.frame,
+    })
+
+    const streaming = !!chat?.busy
+    renderInput(
+      s,
+      t,
+      layout.input,
+      this.buffer,
+      {
+        focused: !this.store.overlay,
+        placeholder: streaming ? 'streaming… ⏎ encola otro mensaje' : 'Ask anything…',
+        streaming,
+        prefix: chat?.agent === 'plan' ? '◇ ' : t.glyphs.pointer + ' ',
+      },
+    )
+
+    if (this.popup && this.popup.items.length) {
+      this.popupZones = renderPopup(s, t, layout, this.popup)
+    } else {
+      this.popupZones = []
+    }
+
+    if (this.toast) {
+      renderToast(s, t, layout.messages, this.toast)
+    }
+
+    if (this.store.overlay) {
+      renderOverlay(s, t, this.store.overlay, layout.width, layout.height)
+    }
+
+    renderFooter(s, t, layout.footer, {
+      provider: this.store.provider,
+      model: this.store.model,
+      mode: this.store.agent,
+      modeColor: this.store.agent === 'plan' ? t.info.plan : t.buttonToggle.onBg,
+      cwd: this.shortCwd(),
+      theme: t.label || t.name,
+      workspace: this.store.workspace?.name,
+      context: this.context ? Math.round(this.context) : undefined,
+      tokens: this.tokens ? formatTokens(this.tokens) : '',
+    })
+
+    s.flush()
+  }
+
+  /** Atajo: ruta corta del directorio actual */
+  shortCwd() {
+    const home = process.env.HOME
+    const cwd = this.store.cwd
+    if (home && cwd.startsWith(home)) return '~' + cwd.slice(home.length)
+    return cwd.split('/').slice(-2).join('/')
+  }
+
+  // ------------------------------------------------------------------ estado
+
+  /** Chat activo (atajo usado por comandos y herramientas) */
+  get chat() {
+    return this.store.active
+  }
+
+  setStatus(text, kind = 'info') {
+    this.statusText = text
+    this.store.status = { text, kind }
+    this.scheduleRender()
+  }
+
+  estimateTokens() {
+    let chars = 0
+    const chat = this.store.active
+    if (chat) for (const m of chat.messages) chars += JSON.stringify(m.parts).length
+    this.tokens = Math.round((this.tokens * 0.4) + (chars / 4) * 0.6)
+    this.context = Math.min(100, (chars / 32000) * 100)
+  }
+
+  // ------------------------------------------------------------------ entrada
+
+  onData = (chunk) => {
+    const data = this.rest + chunk.toString('utf8')
+    const { events, rest } = parseKeys(data)
+    this.rest = rest
+    for (const ev of events) {
+      if (ev.type === 'paste') {
+        this.buffer.insert(ev.text)
+        this.afterEdit()
+      } else if (ev.type === 'key') {
+        this.onKey(ev)
+      } else if (ev.type === 'mouse') {
+        this.onMouse(ev)
+      }
+    }
+    this.scheduleRender()
+  }
+
+  onKey(ev) {
+    const name = ev.name
+
+    // --- diálogo abierto: solo navega ---------------------------------------
+    if (this.store.overlay) {
+      this.onOverlayKey(ev)
+      return
+    }
+
+    // --- popup de autocompletado --------------------------------------------
+    if (this.popup && this.popup.items.length) {
+      if (name === 'up') return movePopup(this.popup, -1)
+      if (name === 'down') return movePopup(this.popup, 1)
+      if (name === 'escape') { this.popup = null; return }
+      if (name === 'tab') return this.applyPopup()
+      // ⏎ siempre envía: el popup es solo una ayuda visual
+    }
+
+    // --- atajos globales ------------------------------------------------------
+    if (ev.ctrl) {
+      switch (name) {
+        case 'q': return this.quit()
+        case 't': return this.openThemePicker()
+        case 'n': return this.newChat()
+        case 'w': return this.store.closeChat(this.store.activeId)
+        case 'l': return this.clearChat()
+        case 'up': return this.selectMessage(-1)
+        case 'down': return this.selectMessage(1)
+        case 'left': return ev.shift ? this.store.cycleWorkspace(-1) : this.store.cycle(-1)
+        case 'right': return ev.shift ? this.store.cycleWorkspace(1) : this.store.cycle(1)
+        case 'c':
+          this.buffer.value = ''
+          return this.afterEdit()
+        case 'u': {
+          const cur = this.buffer.lines[this.buffer.cy]
+          this.buffer.lines[this.buffer.cy] = cur.slice(this.buffer.cx)
+          return this.afterEdit()
+        }
+      }
+      return
+    }
+
+    if (ev.alt && name === 'enter') {
+      this.buffer.insert('\n')
+      this.inputLines = Math.min(6, this.buffer.lineCount)
+      this.afterEdit()
+      return
+    }
+
+    switch (name) {
+      case 'escape':
+        if (this.token) {
+          this.token.abort()
+          this.setStatus('interrumpido', 'warn')
+        }
+        return
+      case 'enter':
+        return this.submit()
+      case 'tab':
+      case 'shift+tab':
+        return this.toggleAgent()
+      case 'backspace':
+        this.buffer.backspace()
+        return this.afterEdit()
+      case 'delete':
+        this.buffer.del()
+        return this.afterEdit()
+      case 'left':
+        this.buffer.moveLeft()
+        return this.afterEdit()
+      case 'right':
+        this.buffer.moveRight()
+        return this.afterEdit()
+      case 'up':
+        if (this.buffer.cy > 0) this.buffer.moveUp()
+        else this.historyPrev()
+        this.inputLines = Math.min(6, this.buffer.lineCount)
+        return this.afterEdit()
+      case 'down':
+        if (this.buffer.cy < this.buffer.lineCount - 1) this.buffer.moveDown()
+        else this.historyNext()
+        this.inputLines = Math.min(6, this.buffer.lineCount)
+        return this.afterEdit()
+      case 'home':
+        this.buffer.home()
+        return this.afterEdit()
+      case 'end':
+        this.buffer.end()
+        return this.afterEdit()
+      case 'pageup':
+        return this.scrollChat(5)
+      case 'pagedown':
+        return this.scrollChat(-5)
+      case 'ctrl+j':
+        this.buffer.insert('\n')
+        this.inputLines = Math.min(6, this.buffer.lineCount)
+        return this.afterEdit()
+    }
+
+    // --- números: saltar a pestaña (solo con la caja vacía) ------------------
+    if (ev.text && /^[1-9]$/.test(ev.text) && this.buffer.blank) {
+      return this.store.activate(Number(ev.text) - 1)
+    }
+
+    if (ev.text === 'o' && this.buffer.blank) return this.expandSelection()
+
+    // --- texto normal -------------------------------------------------------
+    if (ev.text) {
+      this.buffer.insert(ev.text)
+      this.inputLines = Math.min(6, this.buffer.lineCount)
+      this.afterEdit()
+    }
+  }
+
+  afterEdit() {
+    this.updatePopup()
+    this.estimateTokens()
+    this.scheduleRender()
+  }
+
+  // ------------------------------------------------------------------ ratón
+
+  /** Layout actual (el ratón puede llegar entre renders) */
+  currentLayout() {
+    const { w, h } = this.size
+    return computeLayout(w, h, this.inputLines, 1)
+  }
+
+  /** Columna de la barra de scroll, o null si no hay histórico que mostrar */
+  scrollbarColumn() {
+    const layout = this.currentLayout()
+    const view = this.msgView
+    if (!view) return null
+    const maxScroll = this.msgRender.maxScroll
+    if (maxScroll <= 0) return null
+    return { x: layout.messages.x + layout.messages.w - 1, y: layout.messages.y, h: layout.messages.h }
+  }
+
+  /** Convierte una posición de pantalla en {line, col} dentro del historial */
+  hitMessages(x, y) {
+    const view = this.msgView
+    if (!view) return null
+    if (y < view.y || y >= view.y + view.h) return null
+    if (x < view.x || x >= view.x + view.w) return null
+    const row = y - view.y
+    if (row >= view.end - view.start) return null
+    const line = this.msgRender.lines[view.start + row]
+    if (!line) return null
+    return { line: view.start + row, col: Math.max(0, x - view.x), row }
+  }
+
+  /** Salta el scroll a la posición indicada (ratón sobre la barra) */
+  jumpScroll(mouseY) {
+    const chat = this.store.active
+    const view = this.msgView
+    if (!chat || !view) return
+    const maxScroll = this.msgRender.maxScroll
+    if (maxScroll <= 0) return
+    const rel = (mouseY - view.y) / Math.max(1, view.h)
+    const clamped = Math.min(1, Math.max(0, rel))
+    // arriba del todo = historial antiguo (scroll máximo); abajo = final
+    chat.scroll = Math.round((1 - clamped) * maxScroll)
+    chat.follow = chat.scroll === 0
+    this.scheduleRender()
+  }
+
+  onMouse(ev) {
+    // --- popup de autocompletado: rueda y clic sobre las filas ---------------
+    if (this.popup && this.popup.items.length) {
+      // rueda sobre el popup -> desplaza la selección
+      if (ev.button === 'wheelUp' && ev.y <= this.currentLayout().status.y - 1 && ev.y > this.currentLayout().messages.y) {
+        return movePopup(this.popup, -1)
+      }
+      if (ev.button === 'wheelDown' && ev.y <= this.currentLayout().status.y - 1 && ev.y > this.currentLayout().messages.y) {
+        return movePopup(this.popup, 1)
+      }
+      if (ev.action === 'down' && ev.button === 'left') {
+        const zone = this.popupZones.find((z) => ev.y === z.y && ev.x >= z.x && ev.x < z.x + z.w)
+        if (zone) {
+          this.popup.index = zone.index
+          this.applyPopup()
+          return
+        }
+      }
+    }
+
+    // --- soltar el botón -----------------------------------------------------
+    if (ev.action === 'up') {
+      if (this.scrollDrag) {
+        this.scrollDrag = false
+        this.scheduleRender()
+        return
+      }
+      if (this.selecting) {
+        this.finishSelection()
+        return
+      }
+      return
+    }
+
+    // --- arrastre ------------------------------------------------------------
+    if (this.scrollDrag && (ev.action === 'drag' || ev.action === 'move')) {
+      this.jumpScroll(ev.y)
+      return
+    }
+    if (this.selecting && ev.action === 'drag') {
+      const hit = this.hitMessages(ev.x, ev.y)
+      const chat = this.store.active
+      if (hit && chat && chat.selection) {
+        chat.selection = { a: chat.selection.a, b: { line: hit.line, col: hit.col } }
+        this.scheduleRender()
+      }
+      return
+    }
+
+    if (ev.action !== 'down') return
+
+    if (ev.button === 'wheelUp') return this.scrollChat(3)
+    if (ev.button === 'wheelDown') return this.scrollChat(-3)
+
+    // un clic fuera del popup lo cierra (la lista solo tiene sentido mientras escribes)
+    const dentroInput = (() => {
+      const l = this.currentLayout()
+      return ev.y >= l.input.y && ev.y < l.input.y + l.input.h
+    })()
+    if (!dentroInput) this.popup = null
+
+    // --- barra de scroll: clic y arrastre -------------------------------------
+    const sb = this.scrollbarColumn()
+    if (sb && ev.x === sb.x) {
+      this.scrollDrag = true
+      this.selecting = false
+      this.jumpScroll(ev.y)
+      return
+    }
+
+    const layout = this.currentLayout()
+
+    // --- pestañas -------------------------------------------------------------
+    if (ev.y === layout.tabbar.y) {
+      for (const z of this.tabZones) {
+        if (ev.x >= z.x && ev.x < z.x + z.w) {
+          if (z.chatId === '__new__') this.newChat()
+          else this.store.activate(this.store.chats.findIndex((c) => c.id === z.chatId))
+          return
+        }
+      }
+    }
+
+    // --- selección de texto en los mensajes ----------------------------------
+    if (this.store.overlay) return
+    if (ev.button !== 'left') return
+    const hit = this.hitMessages(ev.x, ev.y)
+    if (hit) {
+      const chat = this.store.active
+      if (chat) {
+        this.selecting = true
+        chat.selecting = true
+        chat.selection = { a: { line: hit.line, col: hit.col }, b: { line: hit.line, col: hit.col } }
+        this.scheduleRender()
+      }
+    }
+  }
+
+  /** Al soltar el ratón: copia lo seleccionado y avisa (éxito o fallo) */
+  finishSelection() {
+    const chat = this.store.active
+    this.selecting = false
+    if (!chat) return
+    chat.selecting = false
+
+    const sel = normalizeSelection(chat.selection)
+    if (!sel) {
+      chat.selection = null
+      this.scheduleRender()
+      return
+    }
+    const text = selectedText(this.msgRender.lines, chat.selection).replace(/\s+$/, '')
+    if (!text.trim()) {
+      chat.selection = null
+      this.showToast('no se seleccionó texto', 'warn')
+      return
+    }
+
+    const result = this.copier(text, this.out)
+    if (result && result.ok) {
+      const words = text.trim().split(/\s+/).length
+      const meta = result.via === 'OSC 52' ? ' (OSC 52)' : ''
+      this.showToast(`copiado: ${words} ${words === 1 ? 'línea' : 'palabras'}${meta}`, 'ok')
+    } else {
+      this.showToast(`no se pudo copiar — ${result?.reason || 'error'}`, 'err')
+    }
+    this.scheduleRender()
+  }
+
+  /** Aviso flotante durante unos segundos */
+  showToast(text, kind = 'ok') {
+    this.toast = { text, kind }
+    if (this.toastTimer) clearTimeout(this.toastTimer)
+    this.toastTimer = setTimeout(() => {
+      this.toast = null
+      this.toastTimer = null
+      if (this.running) this.render()
+    }, 2600)
+  }
+
+  // ------------------------------------------------------------------ acciones
+
+  scrollChat(delta) {
+    const chat = this.store.active
+    if (!chat) return
+    chat.scroll = Math.max(0, chat.scroll + delta)
+    if (delta < 0) chat.follow = true
+    this.estimateTokens()
+    this.scheduleRender()
+  }
+
+  selectMessage(dir) {
+    const chat = this.store.active
+    if (!chat) return
+    moveSelection(chat, dir)
+    this.scheduleRender()
+  }
+
+  expandSelection() {
+    const chat = this.store.active
+    if (!chat) return
+    const msg = chat.selected
+    if (!msg) return
+    for (const part of msg.parts) {
+      if (part.type === 'tool' && part.output) part.expanded = !part.expanded
+    }
+    this.scheduleRender()
+  }
+
+  toggleAgent() {
+    const chat = this.store.active
+    const next = this.store.agent === 'build' ? 'plan' : 'build'
+    this.store.setAgent(next)
+    if (chat) chat.agent = next
+    this.setStatus(`modo ${next}`, 'info')
+  }
+
+  newChat() {
+    const chat = this.store.newChat({ title: 'chat nuevo', agent: this.store.agent })
+    chat.system('nueva pestaña — escribe para empezar', 'info')
+    this.buffer.value = ''
+    this.inputLines = 1
+    this.setStatus('chat nuevo', 'ok')
+    return chat
+  }
+
+  clearChat() {
+    const chat = this.store.active
+    chat?.clear()
+    this.setStatus('historial vacío', 'ok')
+  }
+
+  // ------------------------------------------------------------------ historial
+
+  historyPrev() {
+    if (!this.history.length) return
+    if (this.historyIndex === -1) this.historyIndex = this.history.length - 1
+    else this.historyIndex = Math.max(0, this.historyIndex - 1)
+    this.buffer.value = this.history[this.historyIndex]
+    this.buffer.cy = this.buffer.lineCount - 1
+    this.inputLines = Math.min(6, this.buffer.lineCount)
+  }
+
+  historyNext() {
+    if (this.historyIndex === -1) return
+    this.historyIndex += 1
+    if (this.historyIndex >= this.history.length) {
+      this.historyIndex = -1
+      this.buffer.value = ''
+    } else {
+      this.buffer.value = this.history[this.historyIndex]
+    }
+    this.inputLines = Math.min(6, this.buffer.lineCount)
+  }
+
+  // ------------------------------------------------------------------ popup
+
+  updatePopup() {
+    const token = this.currentToken()
+    if (token.startsWith('/')) {
+      const items = matchCommands(token)
+      this.popup = items.length
+        ? { kind: 'commands', title: 'comandos', items, index: 0, scrollTop: 0, start: this.buffer.cx - token.length, token }
+        : null
+    } else if (token.startsWith('@')) {
+      const q = token.slice(1).toLowerCase()
+      const items = fileTree
+        .filter((f) => f.toLowerCase().includes(q))
+        .map((f) => ({ label: f, desc: '' }))
+      this.popup = items.length
+        ? { kind: 'files', title: 'ficheros', items, index: 0, scrollTop: 0, start: this.buffer.cx - token.length, token }
+        : null
+    } else {
+      this.popup = null
+    }
+  }
+
+  /** Palabra bajo el cursor */
+  currentToken() {
+    const line = this.buffer.lines[this.buffer.cy] || ''
+    const before = Array.from(line).slice(0, this.buffer.cx).join('')
+    const m = /([/@][\w./-]*|\/[\w-]*)$/.exec(before)
+    return m ? m[1] : ''
+  }
+
+  movePopup(dir) {
+    if (!this.popup || !this.popup.items.length) return
+    movePopup(this.popup, dir)
+    this.scheduleRender()
+  }
+
+  applyPopup() {
+    if (!this.popup || !this.popup.items.length) return
+    const item = this.popup.items[this.popup.index]
+    const line = this.buffer.lines[this.buffer.cy] || ''
+    const cps = Array.from(line)
+    const head = cps.slice(0, this.popup.start).join('')
+    const tail = cps.slice(this.buffer.cx).join('')
+    const insert = (this.popup.kind === 'files' ? '@' : '') + item.label + ' '
+    this.buffer.lines[this.buffer.cy] = head + insert + tail
+    this.buffer.cx = (head + insert).length
+    this.popup = null
+    this.afterEdit()
+  }
+
+  // ------------------------------------------------------------------ overlays
+
+  openThemePicker() {
+    this.store.openOverlay({
+      type: 'themes',
+      minWidth: 56,
+      index: themes.findIndex((x) => x.name === this.store.theme.name),
+      items: themes.map((x) => ({ label: x.label || x.name, desc: x.name })),
+    })
+  }
+
+  onOverlayKey(ev) {
+    const ov = this.store.overlay
+    const items = ov.items || []
+    switch (ev.name) {
+      case 'escape':
+        this.store.closeOverlay()
+        return
+      case 'up':
+        moveOverlay(ov, -1)
+        return
+      case 'down':
+        moveOverlay(ov, 1)
+        return
+      case 'pageup':
+        moveOverlay(ov, -5)
+        return
+      case 'pagedown':
+        moveOverlay(ov, 5)
+        return
+      case 'enter': {
+        const item = items[ov.index]
+        if (ov.type === 'themes') {
+          this.store.setTheme(item.desc)
+          this.setStatus(`tema ${item.desc}`, 'ok')
+        }
+        this.store.closeOverlay()
+        return
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ enviar
+
+  async submit() {
+    const text = this.buffer.value.trim()
+    if (!text) return
+    this.history.push(text)
+    this.historyIndex = -1
+    this.buffer.value = ''
+    this.inputLines = 1
+    this.popup = null
+
+    if (text.startsWith('/')) {
+      const [cmd, ...rest] = text.slice(1).split(/\s+/)
+      const body = text.slice(1)
+      // primero el comando exacto, y si no, por prefijo
+      const match =
+        commands.find((c) => c.label.slice(1) === body) ||
+        commands.find((c) => c.label.slice(1).split(' ')[0] === cmd)
+      if (match) {
+        await runCommand(this, match.run, rest.join(' '))
+      } else {
+        this.store.active?.system(`comando desconocido: /${cmd}`, 'error')
+      }
+      this.afterEdit()
+      return
+    }
+
+    const chat = this.store.active
+    if (!chat) return
+
+    // el título de la pestaña se deduce del primer mensaje
+    if (chat.messages.filter((m) => m.role === 'user').length === 0) {
+      chat.title = truncate(text.split('\n')[0], 24)
+    }
+    chat.user(text)
+
+    if (chat.busy) {
+      this.queue.push(text)
+      this.setStatus('en cola…', 'warn')
+      this.estimateTokens()
+      this.scheduleRender()
+      return
+    }
+
+    await this.processQueue(text)
+  }
+
+  async processQueue(text) {
+    while (text) {
+      const chat = this.store.active
+      if (!chat) return
+      const token = new Token()
+      this.token = token
+      chat.setBusy(true)
+      this.ensureTimer()
+      this.estimateTokens()
+      this.scheduleRender()
+
+      try {
+        await runTurn(chat, text, this, token)
+      } catch (err) {
+        chat.system('error: ' + err.message, 'error')
+      }
+
+      chat.setBusy(false)
+      this.token = null
+      this.estimateTokens()
+      this.ensureTimer()
+      this.scheduleRender()
+
+      text = this.queue.shift()
+    }
+  }
+}
+
+export default App
+
+/** Formatea el contador de tokens: 840 -> "840 tok", 2340 -> "2.3k tok" */
+export function formatTokens(n) {
+  if (n < 1000) return `${n} tok`
+  return `${Math.round(n / 100) / 10}k tok`
+}

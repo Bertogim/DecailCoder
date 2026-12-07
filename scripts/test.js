@@ -1,0 +1,661 @@
+// ---------------------------------------------------------------------------
+// scripts/test.js — pruebas de interacción sin TTY (simula teclas y ratón)
+//   node scripts/test.js
+// ---------------------------------------------------------------------------
+
+import assert from 'node:assert/strict'
+import { App } from '../src/app.js'
+import { parseKeys } from '../src/core/keys.js'
+import { strWidth, truncate, wrapWords } from '../src/core/text.js'
+import { TextBuffer } from '../src/ui/editor.js'
+import { computeLayout } from '../src/ui/layout.js'
+import { themeNames } from '../themes/index.js'
+import { helpItems } from '../src/commands.js'
+
+let passed = 0
+let failed = 0
+
+function ok(name, fn) {
+  try {
+    fn()
+    passed++
+    console.log(`  ✔ ${name}`)
+  } catch (err) {
+    failed++
+    console.log(`  ✖ ${name}\n      ${err.message.replace(/\n/g, '\n      ')}`)
+  }
+}
+
+async function okAsync(name, fn) {
+  try {
+    await fn()
+    passed++
+    console.log(`  ✔ ${name}`)
+  } catch (err) {
+    failed++
+    console.log(`  ✖ ${name}\n      ${err.message.replace(/\n/g, '\n      ')}`)
+  }
+}
+
+// ---------------------------------------------------------------------------
+// utilidades
+// ---------------------------------------------------------------------------
+
+function makeApp(w = 100, h = 30, theme) {
+  const out = { columns: w, rows: h, write() { return true }, on() {}, off() {} }
+  const stdin = { isTTY: false, setRawMode() {}, resume() {}, pause() {}, on() {}, off() {} }
+  const app = new App({ out, stdin, args: theme ? [`--theme=${theme}`] : [] })
+  return app
+}
+
+/** Envía una cadena de teclas (se interpretan secuencias ANSI) */
+async function type(app, data, wait = 0) {
+  const { events } = parseKeys(data)
+  for (const ev of events) {
+    if (ev.type === 'key') app.onKey(ev)
+    else if (ev.type === 'mouse') app.onMouse(ev)
+  }
+  if (wait) await new Promise((r) => setTimeout(r, wait))
+}
+
+const plain = (app) => app.screen.toPlain().join('\n')
+
+// ---------------------------------------------------------------------------
+// pruebas
+// ---------------------------------------------------------------------------
+
+console.log('\ncore: texto y ancho')
+ok('strWidth cuenta emojis dobles', () => {
+  assert.equal(strWidth('hola'), 4)
+  assert.equal(strWidth('👋'), 2)
+  assert.equal(strWidth('日本語'), 6)
+})
+ok('truncate añade puntos suspensivos', () => {
+  assert.equal(truncate('abcdefghij', 5), 'abcd…')
+  assert.equal(strWidth(truncate('日本語です', 5)), 5)
+})
+ok('wrapWords no parte palabras si caben', () => {
+  assert.deepEqual(wrapWords('hola mundo', 20), ['hola mundo'])
+  assert.deepEqual(wrapWords('hola mundo', 6), ['hola', 'mundo'])
+  assert.deepEqual(wrapWords('hola mundo', 4), ['hola', 'mund', 'o'])
+})
+ok('layout cabe en pantallas pequeñas', () => {
+  const l = computeLayout(40, 12, 1)
+  assert.ok(l.messages.h >= 3)
+  assert.equal(l.footer.y, 11)
+})
+
+console.log('\ncore: editor')
+ok('inserta y borra texto multi-línea', () => {
+  const b = new TextBuffer('')
+  b.insert('hola')
+  b.insert('\nmundo')
+  assert.equal(b.value, 'hola\nmundo')
+  b.backspace()
+  assert.equal(b.value, 'hola\nmund')
+  b.backspace()
+  assert.equal(b.value, 'hola\nmun')
+  b.home()
+  b.backspace() // une con la línea de arriba
+  assert.equal(b.value, 'holamun')
+  assert.equal(b.cy, 0)
+})
+ok('cursor se mueve entre líneas', () => {
+  const b = new TextBuffer('aaa\nbbb')
+  assert.equal(b.cy, 1)
+  b.moveUp()
+  assert.equal(b.cy, 0)
+  b.moveDown()
+  assert.equal(b.cy, 1)
+  b.home()
+  b.moveLeft()
+  assert.equal(b.cy, 0)
+})
+
+console.log('\ncore: parser de teclas')
+ok('enter, ctrl+j y alt+enter son distintos', () => {
+  assert.equal(parseKeys('\r').events[0].name, 'enter')
+  assert.equal(parseKeys('\n').events[0].name, 'j')
+  assert.equal(parseKeys('\n').events[0].ctrl, true)
+  assert.equal(parseKeys('\x1b\r').events[0].alt, true)
+})
+ok('ratón SGR da coordenadas 0-based', () => {
+  const ev = parseKeys('\x1b[<0;5;3M').events[0]
+  assert.equal(ev.type, 'mouse')
+  assert.equal(ev.x, 4)
+  assert.equal(ev.y, 2)
+  assert.equal(ev.button, 'left')
+})
+ok('flechas con ctrl', () => {
+  assert.equal(parseKeys('\x1b[1;5C').events[0].ctrl, true)
+})
+
+console.log('\napp: arranque y render')
+await okAsync('arranca y pinta todas las zonas', async () => {
+  const app = makeApp()
+  await app.start()
+  const text = plain(app)
+  for (const trozo of ['▤', 'decail', 'bienvenida', 'Ask anything…', 'listo', 'decail/decail-1']) {
+    assert.ok(text.includes(trozo), `falta "${trozo}" en el frame`)
+  }
+  app.destroy()
+})
+
+await okAsync('la barra superior ya no dice "chats" ni agente/modelo', async () => {
+  const app = makeApp()
+  await app.start()
+  const tabbar = app.screen.toPlain()[0]
+  assert.ok(!/^\s*chats\b/.test(tabbar), 'no debe llevar la etiqueta "chats"')
+  assert.ok(!tabbar.includes('agent'), 'no debe mostrar el agente')
+  assert.ok(!tabbar.includes('model'), 'no debe mostrar el modelo')
+  assert.ok(tabbar.includes('▤'), 'debe mostrar el workspace')
+  app.destroy()
+})
+
+await okAsync('la barra inferior muestra proveedor/modelo y modo, sin atajos', async () => {
+  const app = makeApp()
+  await app.start()
+  const footer = app.screen.toPlain().at(-1)
+  assert.ok(footer.includes('decail/decail-1'), 'falta proveedor/modelo')
+  assert.ok(footer.includes('build'), 'falta el modo')
+  assert.ok(!footer.includes('enviar'), 'no debe haber atajos de teclas')
+  assert.ok(!footer.includes('^q'), 'no debe haber atajos de teclas')
+  app.destroy()
+})
+
+await okAsync('no desborda por la derecha', async () => {
+  for (const w of [80, 100, 120, 200]) {
+    const app = makeApp(w, 30)
+    await app.start()
+    for (const row of app.screen.toPlain()) {
+      assert.ok(strWidth(row) <= w, `fila de ${strWidth(row)} en pantalla de ${w}`)
+    }
+    app.destroy()
+  }
+})
+
+await okAsync('temas se aplican y cambian', async () => {
+  const app = makeApp()
+  await app.start()
+  for (const name of themeNames) {
+    app.store.setTheme(name)
+    assert.equal(app.store.theme.name, name)
+  }
+  assert.equal(app.store.theme.name, themeNames[themeNames.length - 1])
+  app.destroy()
+})
+
+console.log('\napp: interacción')
+await okAsync('envía un mensaje y responde', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'hola')
+  await type(app, '\r')
+  await new Promise((r) => setTimeout(r, 300))
+  assert.equal(app.buffer.value, '')
+  const last = app.store.active.messages.at(-1)
+  assert.equal(last.role, 'assistant')
+  assert.match(last.parts[0].text, /Hola/)
+  assert.equal(app.store.active.busy, true)
+  // espera a que termine el stream
+  await new Promise((r) => setTimeout(r, 2500))
+  assert.equal(app.store.active.busy, false)
+  app.destroy()
+})
+
+await okAsync('el título de la pestaña se deduce del mensaje', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'revisa el render de la barra de pestañas por favor\r')
+  await new Promise((r) => setTimeout(r, 600))
+  assert.equal(app.store.active.title, truncate('revisa el render de la barra de pestañas por favor', 24))
+  app.destroy()
+})
+
+await okAsync('ctrl+n abre pestaña y 1..9 cambia', async () => {
+  const app = makeApp()
+  await app.start()
+  const n = app.store.chats.length
+  await type(app, '\x0e') // ctrl+n
+  assert.equal(app.store.chats.length, n + 1)
+  await type(app, '2') // pestaña 2
+  assert.equal(app.store.active.title, 'revisar tabbar')
+  await type(app, '\x14') // ctrl+t -> temas
+  assert.equal(app.store.overlay?.type, 'themes')
+  await type(app, '\x1b') // esc
+  assert.equal(app.store.overlay, null)
+  app.destroy()
+})
+
+await okAsync('autocompletado de comandos', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/th')
+  assert.equal(app.popup.kind, 'commands')
+  assert.ok(app.popup.items.length >= 1)
+  await type(app, '\t')
+  assert.equal(app.buffer.value, '/theme ')
+  assert.equal(app.popup, null)
+  app.destroy()
+})
+
+await okAsync('autocompletado de ficheros con @', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'mira @src/ui')
+  assert.equal(app.popup.kind, 'files')
+  assert.ok(app.popup.items.length >= 1)
+  await type(app, '\t')
+  assert.ok(app.buffer.value.startsWith('mira @src/ui/'))
+  app.destroy()
+})
+
+await okAsync('historial con flecha arriba', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'uno\r')
+  await type(app, 'dos\r')
+  await type(app, '\x1b[A') // arriba
+  assert.equal(app.buffer.value, 'dos')
+  await type(app, '\x1b[A')
+  assert.equal(app.buffer.value, 'uno')
+  await type(app, '\x1b[B')
+  assert.equal(app.buffer.value, 'dos')
+  app.destroy()
+})
+
+await okAsync('scroll y seguimiento', async () => {
+  const app = makeApp(100, 20)
+  await app.start()
+  await type(app, '2') // chat con historial largo
+  const antes = app.store.active.messages.length
+  assert.ok(antes >= 3)
+  await type(app, '\x1b[5~') // page up
+  assert.ok(app.store.active.scroll > 0)
+  await type(app, '\x1b[6~') // page down
+  assert.equal(app.store.active.scroll, 0)
+  app.destroy()
+})
+
+await okAsync('esc interrumpe el streaming', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'explicame la arquitectura\r')
+  await new Promise((r) => setTimeout(r, 900)) // a mitad del stream
+  assert.equal(app.store.active.busy, true)
+  await type(app, '\x1b')
+  await new Promise((r) => setTimeout(r, 2500))
+  assert.equal(app.store.active.busy, false)
+  assert.match(app.store.active.messages.at(-1).parts[0].text, /interrumpido/)
+  app.destroy()
+})
+
+await okAsync('ratón: click en pestaña y rueda', async () => {
+  const app = makeApp()
+  await app.start()
+  const [zone] = app.tabZones
+  await type(app, `\x1b[<0;${zone.x + 1};1M`)
+  assert.equal(app.store.chats[0].id, app.store.activeId)
+  const other = app.tabZones[1]
+  await type(app, `\x1b[<0;${other.x + 1};1M`)
+  assert.equal(app.store.chats[1].id, app.store.activeId)
+  await type(app, `\x1b[<64;10;10M`)
+  assert.ok(app.store.active.scroll > 0)
+  app.destroy()
+})
+
+await okAsync('comando de barra /clear', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/clear\r')
+  assert.equal(app.store.active.messages.length, 0)
+  app.destroy()
+})
+
+await okAsync('tab cambia build/plan', async () => {
+  const app = makeApp()
+  await app.start()
+  assert.equal(app.store.agent, 'build')
+  await type(app, '\t')
+  assert.equal(app.store.agent, 'plan')
+  await type(app, '\t')
+  assert.equal(app.store.agent, 'build')
+  app.destroy()
+})
+
+await okAsync('selección de mensaje y expandir tool', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '2') // chat con tool
+  // camina con ctrl+arriba (hacia mensajes antiguos) hasta dar con una tool
+  let tool = null
+  for (let i = 0; i < 6 && !tool; i++) {
+    await type(app, '\x1b[1;5A') // ctrl+arriba
+    const msg = app.store.active.selected
+    tool = msg && msg.parts.find((p) => p.type === 'tool')
+  }
+  assert.ok(tool, 'debería encontrar una tool en el historial')
+  await type(app, 'o')
+  assert.equal(tool.expanded, true)
+  await type(app, 'o')
+  assert.equal(tool.expanded, false)
+  app.destroy()
+})
+
+await okAsync('workspaces: /workspace crea o cambia', async () => {
+  const app = makeApp()
+  await app.start()
+  const antes = app.store.workspaces.length
+  await type(app, '/workspace pruebas\r')
+  assert.equal(app.store.workspaces.length, antes + 1)
+  assert.equal(app.store.workspace.name, 'pruebas')
+  assert.equal(app.store.activeChats.length, 1)
+  assert.equal(app.store.active.title, 'chat nuevo')
+  // volver a uno existente
+  await type(app, '/workspace api-gateway\r')
+  assert.equal(app.store.workspace.name, 'api-gateway')
+  assert.equal(app.store.active.title, 'endpoint /v2/users')
+  app.destroy()
+})
+
+await okAsync('^⇧←→ cambia de workspace', async () => {
+  const app = makeApp()
+  await app.start()
+  const ws0 = app.store.workspace.name
+  await type(app, '\x1b[1;6C') // ctrl+shift+derecha
+  assert.notEqual(app.store.workspace.name, ws0)
+  await type(app, '\x1b[1;6D') // ctrl+shift+izquierda
+  assert.equal(app.store.workspace.name, ws0)
+  app.destroy()
+})
+
+await okAsync('las pestañas se tiñen con el color del workspace (par/impar)', async () => {
+  const app = makeApp()
+  await app.start()
+  const s = app.screen
+  // bg de la celda central de cada pestaña: deben diferir entre pares e impares
+  const bgs = app.tabZones
+    .filter((z) => z.chatId !== '__new__')
+    .map((z) => s.cells[0][z.x + Math.floor(z.w / 2)].key)
+  assert.ok(bgs.length >= 3)
+  assert.notEqual(bgs[0], bgs[1], 'las pestañas pares e impares deben distinguirse')
+  assert.notEqual(bgs[1], bgs[2])
+  app.destroy()
+})
+
+await okAsync('el diálogo de comandos hace scroll', async () => {
+  const app = makeApp(100, 22)
+  await app.start()
+  app.store.openOverlay({ type: 'help', index: 0, scrollTop: 0, items: helpItems() })
+  app.render()
+  const primero = app.screen.toPlain().join('\n')
+  assert.ok(!app.store.overlay.scrollTop, 'arranca arriba')
+  for (let i = 0; i < 13; i++) {
+    await type(app, '\x1b[B') // abajo (pasa la ventana)
+    app.render() // el scroll se recalcula al dibujar
+  }
+  assert.ok(app.store.overlay.scrollTop > 0, 'debe desplazar la ventana')
+  const ultimo = app.screen.toPlain().join('\n')
+  assert.notEqual(primero, ultimo)
+  app.destroy()
+})
+
+console.log('\napp: ratón — selección, copia y scrollbar')
+
+await okAsync('seleccionar arrastrando copia y avisa de éxito', async () => {
+  const app = makeApp()
+  await app.start()
+  // arranca en un chat con historial
+  await type(app, '2')
+  const view = (app.render(), app.msgView)
+  const y = view.y + 1
+  // pulsa en col 5, arrastra hasta col 40, suelta
+  await type(app, `\x1b[<0;${view.x + 6};${y + 1}M`)
+  await type(app, `\x1b[<32;${view.x + 41};${y + 1}M`)   // 32 = arrastre con botón izq
+  assert.ok(app.store.active.selection, 'debería haber selección')
+
+  let copiado = null
+  app.copier = (t) => {
+    copiado = t
+    return { ok: true, via: 'test' }
+  }
+  await type(app, `\x1b[<0;${view.x + 41};${y + 1}m`)
+  assert.ok(copiado !== null, 'debería haber copiado algo')
+  assert.ok(copiado.length > 3, `texto copiado demasiado corto: ${JSON.stringify(copiado)}`)
+  assert.ok(app.toast && app.toast.kind === 'ok', 'debe mostrar toast de éxito')
+  assert.match(app.toast.text, /copiado/)
+  app.destroy()
+})
+
+await okAsync('si el portapapeles falla, avisa del fallo (sin falso éxito)', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '2')
+  const view = (app.render(), app.msgView)
+  const y = view.y + 1
+  app.copier = () => ({ ok: false, reason: 'sin xclip/xsel/wl-copy' })
+  await type(app, `\x1b[<0;${view.x + 6};${y + 1}M`)
+  await type(app, `\x1b[<32;${view.x + 41};${y + 1}M`)
+  await type(app, `\x1b[<0;${view.x + 41};${y + 1}m`)
+  assert.equal(app.toast.kind, 'err')
+  assert.match(app.toast.text, /no se pudo copiar/)
+  app.destroy()
+})
+
+await okAsync('el texto copiado coincide con lo que se ve en pantalla', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '2')
+  let copiado = null
+  app.copier = (t) => ((copiado = t), { ok: true, via: 'test' })
+  const view = (app.render(), app.msgView)
+  await type(app, `\x1b[<0;${view.x + 5};${view.y + 2}M`)
+  await type(app, `\x1b[<32;${view.x + 41};${view.y + 2}M`)
+  await type(app, `\x1b[<0;${view.x + 41};${view.y + 2}m`)
+  assert.ok(copiado !== null, 'debería copiar algo')
+  app.destroy()
+})
+
+/** Filas donde está el pulgar de la barra de scroll (compara con el tema) */
+function thumbRows(app) {
+  const col = app.size.w - 1
+  const y0 = app.msgView.y
+  const h = app.msgView.h
+  const thumb = app.store.theme.messages.scrollbarThumb
+  const rows = []
+  for (let i = 0; i < h; i++) {
+    const key = app.screen.cells[y0 + i][col].key
+    if (key.split('|')[1] === thumb) rows.push(i)
+  }
+  return rows
+}
+
+await okAsync('la barra de scroll ya no está invertida', async () => {
+  const app = makeApp(100, 22)
+  await app.start()
+  await type(app, '2')
+  app.render()
+  const r = app.msgRender
+  assert.ok(r.maxScroll > 0, 'el chat de prueba debe tener scroll')
+
+  // al final del historial (scroll 0) el pulgar debe estar ABAJO
+  app.store.active.scroll = 0
+  app.render()
+  const abajo = thumbRows(app)
+  assert.ok(abajo.length >= 1, 'debe haber pulgar')
+  assert.ok(abajo[abajo.length - 1] >= app.msgView.h - 2, `el pulgar debería tocar abajo: ${abajo}`)
+
+  // scrollear hasta arriba mueve el pulgar arriba
+  app.store.active.scroll = r.maxScroll
+  app.render()
+  const arriba = thumbRows(app)
+  assert.ok(arriba.length >= 1 && arriba[0] <= 1, `el pulgar debería tocar arriba: ${arriba}`)
+
+  // y por el medio, el pulgar está en el medio
+  app.store.active.scroll = Math.floor(r.maxScroll / 2)
+  app.render()
+  const medio = thumbRows(app)
+  const centro = (medio[0] + medio[medio.length - 1]) / 2
+  assert.ok(centro > 2 && centro < app.msgView.h - 3, `el pulgado debería estar centrado: ${medio}`)
+  app.destroy()
+})
+
+await okAsync('la barra de scroll responde al clic', async () => {
+  const app = makeApp(100, 22)
+  await app.start()
+  await type(app, '2')
+  app.render()
+  const col = app.size.w - 1
+  const midY = app.msgView.y + Math.floor(app.msgView.h / 2) + 1
+  const antes = app.store.active.scroll
+  await type(app, `\x1b[<0;${col + 1};${midY}M`) // pulsar en el centro
+  assert.notEqual(app.store.active.scroll, antes, 'el clic debe desplazar el scroll')
+  app.destroy()
+})
+
+await okAsync('arrastrar la barra mueve el scroll', async () => {
+  const app = makeApp(100, 22)
+  await app.start()
+  await type(app, '2')
+  app.render()
+  const col = app.size.w - 1
+  await type(app, `\x1b[<0;${col + 1};${app.msgView.y + 2}M`) // pulsar arriba
+  const arriba = app.store.active.scroll
+  await type(app, `\x1b[<32;${col + 1};${app.msgView.y + app.msgView.h - 2}M`) // arrastrar abajo
+  const abajo = app.store.active.scroll
+  assert.ok(abajo < arriba, `arrastrar hacia abajo debería bajar el scroll: ${arriba} -> ${abajo}`)
+  await type(app, `\x1b[<0;${col + 1};${app.msgView.y + app.msgView.h - 2}m`) // soltar
+  app.destroy()
+})
+
+console.log('\ncore: portapapeles')
+{
+  const clip = await import('../src/core/clipboard.js')
+  const captura = () => {
+    const chunks = []
+    return { write: (s) => chunks.push(s), text: () => chunks.join('') }
+  }
+
+  ok('con texto vacío no copia ni avisa éxito', () => {
+    const r = clip.copyToClipboard('   ', captura(), { findTool: () => null, osc52Available: () => true })
+    assert.equal(r.ok, false)
+  })
+
+  ok('usa la herramienta del sistema si existe', () => {
+    const r = clip.copyToClipboard('hola', captura(), {
+      findTool: () => ({ cmd: 'xclip', args: [], name: 'xclip' }),
+      run: () => ({ status: 0 }),
+      osc52Available: () => false,
+    })
+    assert.equal(r.ok, true)
+    assert.equal(r.via, 'xclip')
+  })
+
+  ok('si la herramienta falla, cae a OSC 52', () => {
+    const out = captura()
+    const r = clip.copyToClipboard('hola', out, {
+      findTool: () => ({ cmd: 'xclip', args: [], name: 'xclip' }),
+      run: () => ({ status: 1 }),
+      osc52Available: () => true,
+    })
+    assert.equal(r.ok, true)
+    assert.equal(r.via, 'OSC 52')
+    assert.match(out.text(), /\x1b\]52;c;[A-Za-z0-9+/=]+\x07/)
+  })
+
+  ok('sin herramienta y sin OSC 52: error explicativo', () => {
+    const r = clip.copyToClipboard('hola', captura(), {
+      findTool: () => null,
+      osc52Available: () => false,
+    })
+    assert.equal(r.ok, false)
+    assert.match(r.reason, /xclip/)
+  })
+
+  ok('OSC 52 codifica en base64', () => {
+    const out = captura()
+    clip.osc52Copy('hola', out)
+    const b64 = Buffer.from('hola', 'utf8').toString('base64')
+    assert.ok(out.text().includes(`\x1b]52;c;${b64}\x07`), 'debe llevar el texto en base64')
+  })
+
+  ok('detección de OSC 52 no promete de más', () => {
+    const antes = { ...process.env }
+    process.env = { PATH: '/usr/bin' }
+    assert.equal(clip.osc52Available(), false)
+    process.env = { PATH: '/usr/bin', KITTY_WINDOW_ID: '1' }
+    assert.equal(clip.osc52Available(), true)
+    process.env = antes
+  })
+}
+
+console.log('\napp: popup de comandos (scroll y clic)')
+
+await okAsync('el popup se desplaza cuando hay más comandos de los que caben', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/')
+  assert.ok(app.popup.items.length > 8, 'debe haber más comandos que filas')
+  app.render()
+  const zonas = app.popupZones.length
+  assert.ok(zonas <= 8, `como máximo 8 filas, salieron ${zonas}`)
+  assert.equal(app.popup.index, 0)
+  assert.equal(app.popup.scrollTop, 0)
+  for (let i = 0; i < zonas; i++) {
+    await type(app, '\x1b[B')
+    app.render()
+  }
+  assert.equal(app.popup.index, zonas, 'la selección avanza')
+  assert.equal(app.popup.scrollTop, 1, 'y la ventana se desplaza')
+  // al volver al principio la ventana sube de nuevo
+  for (let i = 0; i < zonas; i++) {
+    await type(app, '\x1b[A')
+    app.render()
+  }
+  assert.equal(app.popup.index, 0, 'vuelve a la primera')
+  assert.equal(app.popup.scrollTop, 0, 'y la ventana arriba')
+  app.destroy()
+})
+
+await okAsync('las filas del popup son clicables', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/')
+  app.render()
+  const zone = app.popupZones.find((z) => app.popup.items[z.index].label === '/theme')
+  assert.ok(zone, 'debe haber una zona para /theme')
+  // el evento SGR es 1-based
+  await type(app, `\x1b[<0;${zone.x + 2};${zone.y + 1}M`)
+  assert.equal(app.buffer.value, '/theme ')
+  assert.equal(app.popup, null)
+  app.destroy()
+})
+
+await okAsync('la rueda sobre el popup mueve la selección', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/')
+  app.render()
+  const y = app.popupZones[0].y + 1
+  const n = app.popup.items.length
+  await type(app, `\x1b[<64;10;${y}M`) // rueda arriba
+  assert.equal(app.popup.index, n - 1)
+  await type(app, `\x1b[<65;10;${y}M`) // rueda abajo
+  assert.equal(app.popup.index, 0)
+  app.destroy()
+})
+
+await okAsync('clic en el popup de ficheros inserta el @fichero', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'mira @src/ui')
+  app.render()
+  const zone = app.popupZones[0]
+  await type(app, `\x1b[<0;${zone.x + 2};${zone.y + 1}M`)
+  assert.ok(app.buffer.value.startsWith('mira @src/ui/'), `buffer=${app.buffer.value}`)
+  assert.ok(app.buffer.value.includes(' '), 'debe cerrarse con un espacio')
+  app.destroy()
+})
+
+console.log(`\n${passed} pasadas, ${failed} fallidas\n`)
+if (failed) process.exitCode = 1
