@@ -657,5 +657,74 @@ await okAsync('clic en el popup de ficheros inserta el @fichero', async () => {
   app.destroy()
 })
 
+console.log('\napp: selector de temas con vista previa')
+
+await okAsync('al moverte por el selector se ve la vista previa', async () => {
+  const app = makeApp()
+  await app.start()
+  const original = app.store.theme.name
+  await type(app, '\x14') // ctrl+t
+  assert.equal(app.store.overlay?.type, 'themes')
+  assert.equal(app.store.overlay.index, themeNames.indexOf(original))
+
+  await type(app, '\x1b[B') // abajo
+  const trasBajar = app.store.theme.name
+  assert.notEqual(trasBajar, original, 'bajar debe cambiar el tema (preview)')
+  assert.equal(app.store.overlay.index, themeNames.indexOf(trasBajar))
+
+  await type(app, '\x1b[A') // arriba
+  assert.equal(app.store.theme.name, original, 'subir vuelve al original')
+
+  // dar la vuelta completa: abajo desde el último -> primero
+  for (let i = 0; i < themeNames.length - 1; i++) await type(app, '\x1b[B')
+  await type(app, '\x1b[B')
+  assert.equal(app.store.theme.name, themeNames[0], 'da la vuelta a la lista')
+  app.destroy()
+})
+
+await okAsync('enter deja el tema previewado', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '\x14')
+  await type(app, '\x1b[B')
+  const elegido = app.store.theme.name
+  await type(app, '\r')
+  assert.equal(app.store.overlay, null, 'se cierra el selector')
+  assert.equal(app.store.theme.name, elegido, 'se queda el tema elegido')
+  app.destroy()
+})
+
+await okAsync('escape deja el tema que había antes', async () => {
+  const app = makeApp()
+  await app.start()
+  const original = app.store.theme.name
+  await type(app, '\x14')
+  assert.notEqual(app.store.theme.name, 'no-deberia') // sanity
+  await type(app, '\x1b[B')
+  await type(app, '\x1b[B')
+  assert.notEqual(app.store.theme.name, original, 'la vista previa cambió el tema')
+  await type(app, '\x1b')
+  assert.equal(app.store.overlay, null, 'se cierra')
+  assert.equal(app.store.theme.name, original, 'pero se restaura el original')
+  app.destroy()
+})
+
+await okAsync('dar la vuelta a la lista también previsualiza', async () => {
+  const app = makeApp()
+  await app.start()
+  const original = app.store.theme.name
+  await type(app, '\x14')
+  assert.equal(app.store.overlay.index, themeNames.indexOf(original))
+  await type(app, '\x1b[A') // arriba desde el primero -> último
+  const ultimo = themeNames[themeNames.length - 1]
+  assert.equal(app.store.overlay.index, themeNames.length - 1)
+  assert.equal(app.store.theme.name, ultimo, 'previsualiza el último tema')
+  await type(app, '\x1b[A') // y sigue dando vueltas
+  assert.equal(app.store.theme.name, themeNames[themeNames.length - 2])
+  await type(app, '\x1b')
+  assert.equal(app.store.theme.name, original, 'esc restaura el original')
+  app.destroy()
+})
+
 console.log(`\n${passed} pasadas, ${failed} fallidas\n`)
 if (failed) process.exitCode = 1

@@ -76,7 +76,7 @@ contexto y tokens.
 | `^⇧←` `^⇧→` | cambiar de workspace |
 | `^n` | chat nuevo |
 | `^w` | cerrar pestaña |
-| `^t` | selector de temas |
+| `^t` | selector de temas **con vista previa** |
 | `^l` | vaciar el chat |
 | `⇞` `⇟` · rueda | desplazar el historial |
 | `^↑` `^↓` | seleccionar mensaje |
@@ -129,6 +129,14 @@ para moverse.
 ```
 
 `/help` abre un diálogo con **scroll** si la lista no cabe en pantalla.
+
+### Selector de temas (`^t`)
+
+Se ve el resultado **antes** de elegir:
+
+- `↑↓` y `⇞⇟` **previsualizan** el tema en toda la interfaz mientras te mueves
+- `⏎` deja puesto el que estás viendo
+- `esc` vuelve al tema que tenías antes de abrir el selector
 
 ---
 

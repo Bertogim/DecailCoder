@@ -47,6 +47,8 @@ export class App {
     this.timer = null
     this.running = false
     this.queue = []
+    // tema activo antes de abrir el selector (para revertir con esc)
+    this.themeBeforePicker = null
 
     // selección de texto con el ratón y arrastre de la barra de scroll
     this.msgView = null
@@ -722,6 +724,8 @@ export class App {
   // ------------------------------------------------------------------ overlays
 
   openThemePicker() {
+    // se recuerda el tema actual para poder volver con esc
+    this.themeBeforePicker = this.store.theme.name
     this.store.openOverlay({
       type: 'themes',
       minWidth: 56,
@@ -730,29 +734,46 @@ export class App {
     })
   }
 
+  /** Aplica un tema en modo preview (sin cerrar el selector) */
+  previewTheme(name) {
+    this.store.setTheme(name)
+    this.setStatus(`vista previa: ${name}`, 'info')
+  }
+
+  /** Preview según la fila seleccionada del selector */
+  previewThemeAt(index) {
+    const ov = this.store.overlay
+    if (!ov || ov.type !== 'themes') return
+    const item = (ov.items || [])[index]
+    if (item && item.desc) this.previewTheme(item.desc)
+  }
+
   onOverlayKey(ev) {
     const ov = this.store.overlay
     const items = ov.items || []
     switch (ev.name) {
       case 'escape':
+        // esc deja el tema que había antes de abrir el selector
+        if (ov.type === 'themes' && this.themeBeforePicker) {
+          this.store.setTheme(this.themeBeforePicker)
+          this.setStatus(`tema ${this.store.theme.name}`, 'ok')
+        }
         this.store.closeOverlay()
         return
       case 'up':
-        moveOverlay(ov, -1)
-        return
       case 'down':
-        moveOverlay(ov, 1)
-        return
       case 'pageup':
-        moveOverlay(ov, -5)
+      case 'pagedown': {
+        const delta = ev.name === 'up' ? -1 : ev.name === 'down' ? 1 : ev.name === 'pageup' ? -5 : 5
+        moveOverlay(ov, delta)
+        this.previewThemeAt(ov.index)
+        this.scheduleRender()
         return
-      case 'pagedown':
-        moveOverlay(ov, 5)
-        return
+      }
       case 'enter': {
         const item = items[ov.index]
-        if (ov.type === 'themes') {
-          this.store.setTheme(item.desc)
+        if (ov.type === 'themes' && item) {
+          this.previewTheme(item.desc)
           this.setStatus(`tema ${item.desc}`, 'ok')
         }
         this.store.closeOverlay()
