@@ -20,7 +20,7 @@ node scripts/render-test.js --overlay=themes   # ver un frame sin TTY
 ## Cómo se ve
 
 ```
- ▤ decail │  ╭1. bienvenida╮ ╭2. revisar tabbar╮ ╭3. fix cursor╮ +
+ ▤ decail │  ╭1. bienvenida╮╭2. revisar tabbar╮╭3. fix cursor╮+
  ───────────────────────────────────────────────────────────────────────────────────────────────────────
    ▸   decail 0.1.0 — escribe /help para ver los atajos
    ● decail-1 ▸ build   21:02

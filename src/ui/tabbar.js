@@ -66,15 +66,11 @@ export function renderTabbar(screen, t, rect, store, extra = {}) {
     screen.text(col + 1, y, glyph + title, glyph ? { fg: t.tabBusy.fg, bg, bold: true } : style)
     screen.text(col + tabW - 1, y, BOX.rounded.tr, { fg: bg, bg: T.bg })
 
+    // sin separación: las pestañas van pegadas unas a otras
     col += tabW
-    if (i < chats.length - 1) {
-      screen.text(col, y, ' ', { bg: T.bg }, 1)
-      col += 1
-    }
   }
 
   // --- botón "+" ----------------------------------------------------------
-  col += 1
   screen.text(col, y, t.glyphs.plus, { fg: t.tabPlus.fg, bg: T.bg })
   zones.push({ chatId: '__new__', x: col, w: 1 })
 
