@@ -60,6 +60,22 @@ async function type(app, data, wait = 0) {
 
 const plain = (app) => app.screen.toPlain().join('\n')
 
+/** Espera a que se cumpla una condición, con tiempo límite (evita tests frágiles) */
+async function waitFor(fn, timeout = 5000, step = 25) {
+  const inicio = Date.now()
+  while (Date.now() - inicio < timeout) {
+    let ok = false
+    try {
+      ok = !!fn()
+    } catch {
+      ok = false
+    }
+    if (ok) return true
+    await new Promise((r) => setTimeout(r, step))
+  }
+  return false
+}
+
 // ---------------------------------------------------------------------------
 // pruebas
 // ---------------------------------------------------------------------------
@@ -191,15 +207,17 @@ await okAsync('envía un mensaje y responde', async () => {
   await app.start()
   await type(app, 'hola')
   await type(app, '\r')
-  await new Promise((r) => setTimeout(r, 300))
   assert.equal(app.buffer.value, '')
-  const last = app.store.active.messages.at(-1)
-  assert.equal(last.role, 'assistant')
-  assert.match(last.parts[0].text, /Hola/)
+
+  // en cuanto empieza el stream debe haber mensaje del asistente
+  assert.ok(await waitFor(() => {
+    const last = app.store.active.messages.at(-1)
+    return last && last.role === 'assistant' && /Hola/.test(last.parts[0].text || '')
+  }), 'el asistente debería empezar a responder')
+
   assert.equal(app.store.active.busy, true)
-  // espera a que termine el stream
-  await new Promise((r) => setTimeout(r, 2500))
-  assert.equal(app.store.active.busy, false)
+  // y al terminar, deja de estar ocupado
+  assert.ok(await waitFor(() => app.store.active.busy === false), 'debería terminar el stream')
   app.destroy()
 })
 
@@ -207,8 +225,9 @@ await okAsync('el título de la pestaña se deduce del mensaje', async () => {
   const app = makeApp()
   await app.start()
   await type(app, 'revisa el render de la barra de pestañas por favor\r')
-  await new Promise((r) => setTimeout(r, 600))
-  assert.equal(app.store.active.title, truncate('revisa el render de la barra de pestañas por favor', 24))
+  const titulo = truncate('revisa el render de la barra de pestañas por favor', 24)
+  assert.ok(await waitFor(() => app.store.active.title === titulo), 'el título debería salir del mensaje')
+  assert.equal(app.store.active.title, titulo)
   app.destroy()
 })
 
@@ -281,11 +300,14 @@ await okAsync('esc interrumpe el streaming', async () => {
   const app = makeApp()
   await app.start()
   await type(app, 'explicame la arquitectura\r')
-  await new Promise((r) => setTimeout(r, 900)) // a mitad del stream
-  assert.equal(app.store.active.busy, true)
+  assert.ok(await waitFor(() => app.store.active.busy === true), 'debería empezar a trabajar')
+  assert.ok(await waitFor(() => {
+    const last = app.store.active.messages.at(-1)
+    return last && last.role === 'assistant' && last.parts[0].text.length > 20
+  }), 'debería haber soltado texto antes de interrumpir')
+
   await type(app, '\x1b')
-  await new Promise((r) => setTimeout(r, 2500))
-  assert.equal(app.store.active.busy, false)
+  assert.ok(await waitFor(() => app.store.active.busy === false), 'debería parar')
   assert.match(app.store.active.messages.at(-1).parts[0].text, /interrumpido/)
   app.destroy()
 })
