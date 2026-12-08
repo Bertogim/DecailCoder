@@ -978,8 +978,11 @@ await okAsync('^⏎ encola y se envía cuando la IA acaba', async () => {
   assert.equal(app.queue.length, 2)
   assert.equal(app.store.active.messages.length, antes, 'aún no deben estar en el historial')
   app.render()
-  assert.ok(app.screen.toPlain().join('\n').includes('en cola'), 'debe dibujarse el panel de cola')
-  assert.ok(app.screen.toPlain().join('\n').includes('arregla el cursor'), 'con el texto')
+  app.render()
+  const marco = app.screen.toPlain().join('\n')
+  assert.ok(marco.includes('pendientes (2)'), 'debe dibujarse el panel de pendientes')
+  assert.ok(marco.includes('arregla el cursor'), 'con el texto')
+  assert.ok(marco.includes('1 ' + '\u25b8') && marco.includes('2 \u25b8'), 'numerados y diferenciados')
   // al terminar, se envían los dos
   assert.ok(await waitFor(() => app.queue.length === 0, 9000), 'la cola debería vaciarse')
   const textos = app.store.active.messages.filter((m) => m.role === 'user').map((m) => m.parts[0].text)
@@ -1234,6 +1237,24 @@ await okAsync('el último elemento crea un chat nuevo', async () => {
   for (let i = 0; i < ultimo; i++) await type(app, '\x1b[B')
   await type(app, '\r')
   assert.equal(app.store.chats.length, antes + 1)
+  app.destroy()
+})
+
+await okAsync('el aviso de copiado va arriba a la derecha', async () => {
+  const app = makeApp()
+  await app.start()
+  const v = (app.render(), app.msgView)
+  const y = v.y + 3
+  await type(app, `\x1b[<0;${v.x + 6};${y}M`)
+  await type(app, `\x1b[<32;${v.x + 40};${y}M`)
+  await type(app, `\x1b[<0;${v.x + 40};${y}m`)
+  app.render()
+  assert.ok(app.toast && app.toast.kind === 'ok', 'debe haber aviso')
+  const fila = app.screen.toPlain()[v.y + 1]
+  assert.ok(fila.includes('copiado'), `el aviso debe salir en la fila de arriba: ${JSON.stringify(fila.slice(-30))}`)
+  // y a la derecha: debe terminar cerca del borde
+  const fin = fila.replace(/\s+$/, '').length
+  assert.ok(fin > v.w - 20, `el aviso debe ir a la derecha (acaba en ${fin} de ${v.w})`)
   app.destroy()
 })
 

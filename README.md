@@ -48,15 +48,12 @@ node scripts/render-test.js --overlay=themes   # ver un frame sin TTY
   decail/decail-1    ▸ build      ~/mi/proyecto   ·   Decail Dark   ·   decail   ·   ctx 2%   ·   1.4k tok
 ```
 
-Con texto seleccionado con el ratón, aparece un aviso abajo del historial:
+Con texto seleccionado con el ratón, aparece un aviso **arriba a la derecha**
+del historial (`✔ copiado: 12 palabras`, o el error si no se pudo):
 
 ```
- ╭──────────────────────────────────────────────╮
- │ ✔ copiado: 12 palabras (OSC 52)               │
- ╰──────────────────────────────────────────────╯
-```
-
-Arriba: workspaces + pestañas de chats, teñidas con el color del workspace
+   decail-1 ▸ build   21:02                          ✔ copiado: 12 palabras (OSC 52)
+   Arriba: workspaces + pestañas de chats, teñidas con el color del workspace
 (las pares más brillantes, las impares más apagadas).
 Abajo: `proveedor/modelo`, el modo, y a la derecha ruta, tema, workspace,
 contexto y tokens.

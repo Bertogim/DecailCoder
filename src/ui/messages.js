@@ -540,8 +540,10 @@ export function moveSelection(chat, dir) {
 // ---------------------------------------------------------------------------
 
 /**
- * Dibuja los mensajes en cola como un panel abajo del historial, para que no
- * se mezclen con lo ya enviado.
+ * Dibuja los mensajes PENDIENTES (en cola) como un panel abajo del historial,
+ * para que no se mezclen con lo ya enviado. A diferencia de los avisos
+ * (toasts), que van arriba a la derecha y son de una línea, esto es una caja
+ * con lista numerada.
  * @param {Array<{text:string}>} queue
  */
 export function renderQueued(screen, t, rect, queue, extra = {}) {
@@ -549,7 +551,7 @@ export function renderQueued(screen, t, rect, queue, extra = {}) {
 
   const visibles = queue.slice(-3) // como máximo 3, los más nuevos abajo
   const anchos = visibles.map((q) => strWidth(q.text))
-  const boxW = Math.min(rect.w - 2, Math.max(16, Math.max(...anchos) + 8))
+  const boxW = Math.min(rect.w - 2, Math.max(16, Math.max(...anchos) + 10))
   const boxH = visibles.length + 2
   const bx = rect.x + 1
   // pegado abajo del área de mensajes
@@ -557,7 +559,7 @@ export function renderQueued(screen, t, rect, queue, extra = {}) {
 
   const bg = t.status.bg
   const border = { fg: t.msgTool.run, bg }
-  const titulo = ' en cola '
+  const titulo = ` pendientes (${queue.length}) `
 
   screen.fill(bx - 1, by - 1, boxW + 2, boxH + 1, { bg: t.base.bg })
   screen.fill(bx, by, boxW, boxH, { bg })
@@ -567,10 +569,11 @@ export function renderQueued(screen, t, rect, queue, extra = {}) {
     const fila = by + 1 + r
     screen.text(bx, fila, BOX.rounded.v, border, 1)
     screen.text(bx + boxW - 1, fila, BOX.rounded.v, border, 1)
-    const giro = extra.spinnerFrame !== undefined
-      ? t.glyphs.spinner[extra.spinnerFrame % t.glyphs.spinner.length] + ' '
-      : t.glyphs.dot + ' '
-    screen.text(bx + 2, fila, giro + truncate(visibles[r].text, boxW - 8), { fg: t.msgTool.args, bg, italic: true }, boxW - 6)
+    // número de orden + flecha: nada de spinners, que parecen que se están
+    // ejecutando cuando están esperando
+    const orden = `${r + 1} ${t.glyphs.arrow} `
+    screen.text(bx + 2, fila, orden, { fg: t.msgTool.run, bg, bold: true }, strWidth(orden))
+    screen.text(bx + 2 + strWidth(orden), fila, truncate(visibles[r].text, boxW - 6 - strWidth(orden)), { fg: t.msgTool.args, bg }, Math.max(0, boxW - 4 - strWidth(orden)))
   }
   screen.text(bx, by + boxH - 1, BOX.rounded.bl + BOX.rounded.h.repeat(boxW - 2) + BOX.rounded.br, border, boxW)
 }
