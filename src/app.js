@@ -247,7 +247,7 @@ export class App {
       mode: this.store.agent,
       modeColor: this.store.agent === 'plan' ? t.info.plan : t.buttonToggle.onBg,
       cwd: this.shortCwd(),
-      theme: t.label || t.name,
+      // el tema ya no se muestra abajo: se ve en el selector (CTRL+T)
       workspace: this.store.workspace?.name,
       context: this.context ? Math.round(this.context) : undefined,
       tokens: this.tokens ? formatTokens(this.tokens) : '',
