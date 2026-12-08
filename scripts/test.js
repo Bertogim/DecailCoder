@@ -1055,7 +1055,7 @@ await okAsync('ctrl+c sale y ctrl+w abre el selector de chats', async () => {
   const app2 = makeApp()
   await app2.start()
   await type(app2, '\x17') // ctrl+w
-  assert.equal(app2.store.overlay?.type, 'chats')
+  assert.equal(app2.store.overlay?.type, 'sessions')
   const item = app2.store.overlay.items.find((i) => i.label.includes('fix cursor'))
   assert.ok(item, 'debe listar los chats')
   await type(app2, '\x1b[B') // baja hasta "fix cursor"
@@ -1099,6 +1099,75 @@ await okAsync('la ayuda no usa símbolos raros', async () => {
   assert.ok(items.some((i) => i.label === 'CTRL+W'), 'debe explicar CTRL+W')
   assert.ok(items.some((i) => i.label === 'CTRL+D'), 'debe explicar CTRL+D')
   assert.ok(items.some((i) => i.label === 'CTRL+Enter'), 'debe explicar CTRL+Enter')
+})
+
+console.log('\napp: selector de sesiones (/sessions, ^W)')
+
+await okAsync('/sessions abre un selector con TODOS los chats', async () => {
+  const app = makeApp()
+  await app.start()
+  // abre un chat nuevo para tener variedad
+  await type(app, '\x0e')
+  assert.ok(app.store.chats.length >= 4)
+  await type(app, '/sessions\r')
+  const ov = app.store.overlay
+  assert.equal(ov?.type, 'sessions')
+  assert.equal(ov.items.at(-1).label, '+ chat nuevo', 'debe ofrecer crear uno')
+  // lista los de los dos workspaces, no solo el activo
+  const ws = ov.items.filter((i) => i.desc.includes('api-gateway'))
+  assert.ok(ws.length >= 1, 'debe incluir chats de otros workspaces')
+  assert.ok(ov.items.some((i) => i.desc.includes('decail')), 'y del actual')
+  app.destroy()
+})
+
+await okAsync('abrir una sesión de otro workspace cambia de pestaña y workspace', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/sessions\r')
+  const ov = app.store.overlay
+  const remoto = ov.items.find((i) => i.desc.includes('api-gateway'))
+  assert.ok(remoto)
+  await type(app, '\x1b[B') // baja hasta ella
+  while (app.store.overlay.items[app.store.overlay.index].label !== remoto.label) await type(app, '\x1b[B')
+  await type(app, '\r')
+  assert.equal(app.store.overlay, null, 'se cierra el selector')
+  assert.equal(app.store.active.title, remoto.label)
+  assert.equal(app.store.workspace.name, 'api-gateway', 'debe cambiar de workspace')
+  // y la barra de pestañas muestra las de ese workspace
+  const zonas = app.tabZones.filter((z) => z.chatId !== '__new__')
+  assert.equal(zonas.length, 1, 'solo debe haber un chat en ese workspace')
+  app.destroy()
+})
+
+await okAsync('"x" cierra el chat seleccionado y sigue en el selector', async () => {
+  const app = makeApp()
+  await app.start()
+  const total = app.store.chats.length
+  await type(app, '/sessions\r')
+  await type(app, 'x')
+  assert.equal(app.store.chats.length, total - 1, 'debe haberse cerrado uno')
+  assert.equal(app.store.overlay?.type, 'sessions', 'el selector sigue abierto')
+  assert.ok(app.toast && app.toast.kind === 'ok', 'debe avisar')
+  // el activo sigue siendo válido
+  assert.ok(app.store.active, 'debe quedar un chat activo')
+  // y no se puede cerrar el último
+  while (app.store.chats.length > 1) await type(app, 'x')
+  await type(app, 'x')
+  assert.equal(app.store.chats.length, 1, 'nunca se queda sin chats')
+  assert.equal(app.toast.kind, 'warn', 'avisa de que no puede')
+  app.destroy()
+})
+
+await okAsync('el último elemento crea un chat nuevo', async () => {
+  const app = makeApp()
+  await app.start()
+  const antes = app.store.chats.length
+  await type(app, '/sessions\r')
+  const ultimo = app.store.overlay.items.length - 1
+  for (let i = 0; i < ultimo; i++) await type(app, '\x1b[B')
+  await type(app, '\r')
+  assert.equal(app.store.chats.length, antes + 1)
+  app.destroy()
 })
 
 console.log(`\n${passed} pasadas, ${failed} fallidas\n`)

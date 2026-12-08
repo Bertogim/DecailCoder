@@ -41,8 +41,8 @@ export function renderOverlay(screen, t, overlay, width, height) {
             ? 'carpetas'
             : overlay.type === 'models'
               ? 'modelos'
-              : overlay.type === 'chats'
-                ? 'chats'
+              : overlay.type === 'sessions'
+                ? 'sesiones'
                 : overlay.type === 'agents'
                   ? 'agentes'
                   : overlay.title || 'selector'
@@ -96,8 +96,8 @@ export function renderOverlay(screen, t, overlay, width, height) {
     const pista =
       overlay.type === 'cd'
         ? ' ↑↓ mover   ⏎ entrar   esc cerrar '
-        : overlay.type === 'chats'
-          ? ' ↑↓ mover   ⏎ abrir   esc cerrar '
+        : overlay.type === 'sessions'
+          ? ' ↑↓ mover   ⏎ abrir   x cerrar   esc salir '
           : ' ↑↓ mover   ⏎ seleccionar   esc cerrar '
     screen.text(bx + 3, by + boxH - 2, pista, { fg: p.shortcut, bg: p.bg }, boxW - 6)
   }

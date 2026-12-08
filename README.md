@@ -91,6 +91,26 @@ contexto y tokens.
 | arrastrar | sobre la barra de scroll de la derecha: la mueve |
 | pegar | funciona (bracketed paste) |
 
+### Selector de sesiones (`/sessions` o `CTRL+W`)
+
+Lista **todos** los chats de todos los workspaces, no solo los de la pestaña
+abierta. Cada uno pone a qué workspace pertenece y cuántos mensajes tiene.
+
+```
+ ╭ sesiones ───────────────────────────────── 5 ╮
+ │  ❯ bienvenida          decail · 2 msg        │
+ │    revisar tabbar      decail · 4 msg        │
+ │    fix cursor          decail · 1 msg        │
+ │    endpoint /v2/users  api-gateway · 2 msg   │
+ │    + chat nuevo        en este workspace     │
+ │   ↑↓ mover   ⏎ abrir   x cerrar   esc salir  │
+ ╰──────────────────────────────────────────────╯
+```
+
+- `⏎` abre ese chat; si es de otro workspace, también cambia de workspace
+- `x` cierra el chat (nunca deja la app sin ninguno)
+- el último elemento crea un chat nuevo
+
 ### Cola de mensajes (`CTRL+⏎`)
 
 Si la IA está respondiendo, lo que escribas con `CTRL+⏎` se queda **abajo del
@@ -142,7 +162,8 @@ para moverse.
 /cd                         navega a otra carpeta (empieza donde estás)
 /agent build   /agent plan  modo
 /model <id>                 cambia el modelo mostrado
-/sessions  /status  /exit
+/sessions                 selector con TODOS los chats
+/status  /exit
 ```
 
 `/help` abre un diálogo con **scroll** si la lista no cabe en pantalla.

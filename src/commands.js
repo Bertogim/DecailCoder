@@ -18,7 +18,7 @@ export const commands = [
   { label: '/agent plan', desc: 'modo planificar (solo lectura)', shortcut: '⇧tab', run: 'agent-plan' },
   { label: '/model', desc: 'selector de modelo de IA', shortcut: '^d', run: 'model-list' },
   { label: '/model <id>', desc: 'cambia el modelo directamente', run: 'model' },
-  { label: '/sessions', desc: 'lista de pestañas de chat', run: 'sessions' },
+  { label: '/sessions', desc: 'selector con todos los chats (abrir o cerrar)', shortcut: '^w', run: 'sessions' },
   { label: '/status', desc: 'estado del sistema y contexto', run: 'status' },
   { label: '/exit', desc: 'salir de la aplicación', shortcut: '^q', run: 'exit' },
 ]
@@ -104,9 +104,7 @@ export async function runCommand(app, name, arg) {
       }
       break
     case 'sessions':
-      chat.system(
-        'pestañas: ' + store.chats.map((c, i) => `${i + 1}. ${c.title}`).join('  ·  '),
-      )
+      app.openSessionPicker()
       break
     case 'status':
       chat.system(
@@ -128,7 +126,7 @@ export function helpItems() {
     { label: 'Shift+Enter', desc: 'salto de línea en la caja de texto', shortcut: 'shift+intro' },
     { label: 'CTRL+J', desc: 'salto de línea también (por si Shift+Enter no va)', shortcut: 'ctrl+j' },
     { label: 'Tab', desc: 'completar comando (/) o fichero (@)', shortcut: 'tab' },
-    { label: 'CTRL+W', desc: 'selector de chats', shortcut: 'ctrl+w' },
+    { label: 'CTRL+W', desc: 'selector de sesiones: abre o cierra cualquier chat', shortcut: 'ctrl+w' },
     { label: 'CTRL+D', desc: 'selector de modelo de IA', shortcut: 'ctrl+d' },
     { label: 'CTRL+C', desc: 'salir de la aplicación', shortcut: 'ctrl+c' },
     { label: '1 … 9', desc: 'ir a la pestaña n', shortcut: 'números' },

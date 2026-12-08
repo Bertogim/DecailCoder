@@ -79,6 +79,8 @@ export class App {
     this.rest = ''
     this.in.on('data', this.onData)
     this.out.on?.('resize', this.onResize)
+    // cualquier cambio de estado (pestaña, workspace, tema, diálogo) repinta
+    this.store.on(() => this.scheduleRender())
 
     this.render()
     return this
@@ -352,7 +354,7 @@ export class App {
         case 'c': return this.quit()
         case 't': return this.openThemePicker()
         case 'n': return this.newChat()
-        case 'w': return this.openChatPicker()
+        case 'w': return this.openSessionPicker()
         case 'd': return this.openModelPicker()
         case 'l': return this.clearChat()
         case 'up': return this.selectMessage(-1)
@@ -568,6 +570,9 @@ export class App {
         } else if (ov.type === 'chats') {
           const item = (ov.items || [])[ov.index]
           if (item) this.store.activate(this.store.activeChats.findIndex((c) => c.id === item.chatId))
+          this.store.closeOverlay()
+        } else if (ov.type === 'sessions') {
+          this.sessionOpen((ov.items || [])[ov.index])
           this.store.closeOverlay()
         } else if (ov.type === 'cd') {
           this.cdEnter(ov.index)
@@ -804,21 +809,57 @@ export class App {
     })
   }
 
-  /** Selector de chats (^W): lista los del workspace activo */
-  openChatPicker() {
-    const chats = this.store.activeChats
-    const activeId = this.store.activeId
-    this.store.openOverlay({
-      type: 'chats',
-      minWidth: 52,
-      index: Math.max(0, chats.findIndex((c) => c.id === activeId)),
-      scrollTop: 0,
-      items: chats.map((c) => ({
-        label: truncate(c.title, 30),
-        desc: c.busy ? 'en marcha' : `${c.messages.length} mensajes`,
+  /**
+ * Selector de sesiones (CTRL+W / /sessions): TODOS los chats de todos los
+   workspaces. ⏎ abre el seleccionado (cambiando de workspace si hace falta) y
+   `x` lo cierra.
+  */
+  openSessionPicker() {
+    this.store.openOverlay(this.sessionsOverlay())
+  }
+
+  /** Construye (o reconstruye) el diálogo de sesiones */
+  sessionsOverlay() {
+    const chats = this.store.chats
+    const items = chats.map((c) => {
+      const ws = this.store.workspaces.find((w) => w.id === c.workspaceId)
+      return {
+        label: truncate(c.title, 26),
+        desc: `${ws ? ws.name : '?'}${c.busy ? ' · en marcha' : ''} · ${c.messages.length} msg`,
         chatId: c.id,
-      })),
+      }
     })
+    items.push({ label: '+ chat nuevo', desc: 'en este workspace', nuevo: true })
+    const actual = this.store.activeId
+    let index = Math.max(0, chats.findIndex((c) => c.id === actual))
+    return { type: 'sessions', minWidth: 56, index, scrollTop: 0, items }
+  }
+
+  /** Abre el chat seleccionado (y su workspace si es de otro) */
+  sessionOpen(item) {
+    if (!item) return
+    if (item.nuevo) {
+      this.newChat()
+      return
+    }
+    const chat = this.store.chats.find((c) => c.id === item.chatId)
+    if (!chat) return
+    this.store.activeWorkspace = chat.workspaceId
+    this.store.activeId = chat.id
+    this.store.emit('sessions')
+  }
+
+  /** Cierra el chat seleccionado y deja la lista abierta */
+  sessionClose(item) {
+    if (!item || item.nuevo) return
+    const cerrado = this.store.closeChat(item.chatId)
+    if (!cerrado) {
+      this.showToast('no se puede cerrar el último chat', 'warn')
+      return
+    }
+    this.store.openOverlay(this.sessionsOverlay())
+    this.showToast(`chat cerrado: ${truncate(cerrado.title, 24)}`, 'ok')
+    this.render()
   }
 
   /** Selector de modelo (^D) */
@@ -917,6 +958,11 @@ export class App {
     const items = ov.items || []
     // ⇧⏎ / ⌥⏎ / ^⏎ no hacen nada en un diálogo (no deben cerrarlo)
     if (ev.name === 'enter' && (ev.alt || ev.shift || ev.ctrl)) return
+    // en el selector de sesiones, "x" cierra el chat seleccionado
+    if (ov.type === 'sessions' && (ev.name === 'x' || ev.text === 'x')) {
+      this.sessionClose(items[ov.index])
+      return
+    }
     switch (ev.name) {
       case 'escape':
         // esc deja el tema que había antes de abrir el selector
@@ -957,6 +1003,11 @@ export class App {
         if (ov.type === 'chats') {
           const item = items[ov.index]
           if (item) this.store.activate(this.store.activeChats.findIndex((c) => c.id === item.chatId))
+          this.store.closeOverlay()
+          return
+        }
+        if (ov.type === 'sessions') {
+          this.sessionOpen(items[ov.index])
           this.store.closeOverlay()
           return
         }
