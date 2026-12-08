@@ -257,6 +257,18 @@ export class App {
   }
 
   /** Atajo: ruta corta del directorio actual */
+  /** CTRL+W: cierra el chat actual */
+  closeChat() {
+    const chat = this.store.active
+    if (!chat) return
+    const cerrado = this.store.closeChat(chat.id)
+    if (!cerrado) {
+      this.showToast('no se puede cerrar el último chat', 'warn')
+      return
+    }
+    this.showToast(`chat cerrado: ${truncate(cerrado.title, 24)}`, 'ok')
+  }
+
   shortCwd() {
     const home = process.env.HOME
     const cwd = this.store.cwd
@@ -354,7 +366,8 @@ export class App {
         case 'c': return this.quit()
         case 't': return this.openThemePicker()
         case 'n': return this.newChat()
-        case 'w': return this.openSessionPicker()
+        case 'w': return this.closeChat()
+        case 's': return this.openSessionPicker()
         case 'd': return this.openModelPicker()
         case 'l': return this.clearChat()
         case 'up': return this.selectMessage(-1)

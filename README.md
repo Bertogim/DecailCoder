@@ -71,7 +71,8 @@ contexto y tokens.
 | `CTRL+⏎` | **poner en cola**: se envía cuando la IA acabe |
 | `⇧⏎` | salto de línea (la caja crece hasta 6 filas) |
 | `CTRL+J` · `⌥⏎` | salto de línea, por si tu terminal no distingue `⇧⏎` |
-| `CTRL+W` | selector de sesiones (todos los chats) |
+| `CTRL+W` | cerrar el chat actual |
+| `CTRL+S` | selector de sesiones (todos los chats) |
 | `CTRL+D` | selector de modelo de IA |
 | `↑` `↓` | historial de prompts (o mover el cursor si hay varias líneas) |
 | `1…9` | ir a la pestaña n (con la caja vacía) |
@@ -106,7 +107,7 @@ Lista los workspaces con su color, cuántos chats tienen y cuál es el actual:
 - `⏎` cambia a ese workspace; el último elemento crea uno nuevo (`ws-N`)
 - `/workspace api-gateway` sigue funcionando directo, sin abrir el selector
 
-### Selector de sesiones (`/sessions` o `CTRL+W`)
+### Selector de sesiones (`/sessions` o `CTRL+S`)
 
 Lista **todos** los chats de todos los workspaces, no solo los de la pestaña
 abierta. Cada uno pone a qué workspace pertenece y cuántos mensajes tiene.

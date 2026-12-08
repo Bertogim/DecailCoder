@@ -1090,27 +1090,46 @@ await okAsync('no hay círculo antes del nombre de la IA ni en "listo"', async (
   app.destroy()
 })
 
-await okAsync('ctrl+c sale y ctrl+w abre el selector de chats', async () => {
+await okAsync('ctrl+c sale, ctrl+w cierra el chat y ctrl+s lista sesiones', async () => {
+  let salio = false
   const app = makeApp()
   await app.start()
-  let salio = false
   app.quit = () => {
     salio = true
   }
   await type(app, '\x03') // ctrl+c
   assert.ok(salio, 'ctrl+c debe salir')
+  app.destroy()
 
+  // ctrl+w cierra el chat activo
   const app2 = makeApp()
   await app2.start()
+  const antes = app2.store.chats.length
+  const titulo = app2.store.active.title
+  app2.copier = null // no aplica, solo por claridad
   await type(app2, '\x17') // ctrl+w
-  assert.equal(app2.store.overlay?.type, 'sessions')
-  const item = app2.store.overlay.items.find((i) => i.label.includes('fix cursor'))
-  assert.ok(item, 'debe listar los chats')
-  await type(app2, '\x1b[B') // baja hasta "fix cursor"
-  while (app2.store.overlay.items[app2.store.overlay.index].label !== item.label) await type(app2, '\x1b[B')
-  await type(app2, '\r')
-  assert.equal(app2.store.active.title, 'fix cursor')
+  assert.equal(app2.store.chats.length, antes - 1, 'debe cerrarse el chat')
+  assert.notEqual(app2.store.active.title, titulo, 'y quedar otro activo')
+  assert.ok(app2.toast && app2.toast.kind === 'ok', 'con aviso')
+  // no se puede cerrar el último
+  while (app2.store.chats.length > 1) await type(app2, '\x17')
+  await type(app2, '\x17')
+  assert.equal(app2.store.chats.length, 1)
+  assert.equal(app2.toast.kind, 'warn', 'avisa de que no puede')
   app2.destroy()
+
+  // ctrl+s abre el selector de sesiones
+  const app3 = makeApp()
+  await app3.start()
+  await type(app3, '\x13') // ctrl+s
+  assert.equal(app3.store.overlay?.type, 'sessions')
+  const item = app3.store.overlay.items.find((i) => i.label.includes('fix cursor'))
+  assert.ok(item, 'debe listar los chats')
+  await type(app3, '\x1b[B') // baja hasta "fix cursor"
+  while (app3.store.overlay.items[app3.store.overlay.index].label !== item.label) await type(app3, '\x1b[B')
+  await type(app3, '\r')
+  assert.equal(app3.store.active.title, 'fix cursor')
+  app3.destroy()
 })
 
 await okAsync('ctrl+d abre el selector de modelos, con vista previa', async () => {
