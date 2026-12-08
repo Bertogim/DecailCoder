@@ -101,7 +101,7 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
       const content = h[2]
       const style = { ...baseStyle, bold: true, fg: lvl <= 2 ? t.msgAssistant.title : t.msgAssistant.strong }
       const prefix = lvl <= 2 ? '' : '  '.repeat(lvl - 3)
-      lines.push(...mdInlineWrapped(pad + prefix + content, t, width - indent, style))
+      lines.push(...mdInlineWrapped(content, t, width, style, indent + prefix.length))
       lines.push([])
       i++
       continue
@@ -111,7 +111,11 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
     if (/^\s*>\s?/.test(raw)) {
       const content = raw.replace(/^\s*>\s?/, '')
       const style = { ...baseStyle, fg: t.base.dim, italic: true }
-      lines.push([S(pad, baseStyle), S('▌ ', { fg: t.msgAssistant.bar }), ...mdInline(content, t, style).map((s) => S(s[0], s[1]))])
+      const barra = indent // la barra va justo tras la sangría del bloque
+      for (const l of mdInlineWrapped(content, t, width, style, barra)) {
+        l.splice(1, 0, S('▌ ', { fg: t.msgAssistant.bar }))
+        lines.push(l)
+      }
       i++
       continue
     }
@@ -122,7 +126,9 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
     if (li || ol) {
       const marker = li ? t.glyphs.bullet + ' ' : ol[2] + '. '
       const content = li ? li[3] : ol[3]
-      const hang = marker.length + 1
+      // la sangría colgante debe medir lo mismo que el marcador, para que la
+      // continuación caiga justo bajo la primera palabra
+      const hang = strWidth(marker)
       const wrapped = wrapWords(content, Math.max(4, width - indent - hang))
       for (let k = 0; k < wrapped.length; k++) {
         const segs = [S(pad + (k === 0 ? marker : ' '.repeat(hang)), { ...baseStyle, fg: t.msgAssistant.title })]
@@ -152,38 +158,65 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
       i++
       continue
     }
-    lines.push(...mdInlineWrapped(pad + raw, t, width - indent, baseStyle))
+    lines.push(...mdInlineWrapped(raw, t, width, baseStyle, indent))
     i++
   }
 
   return lines
 }
 
-/** Envuelve una línea con markdown inline respetando el ancho */
-function mdInlineWrapped(text, t, width, baseStyle) {
-  // primero miramos si la línea ya cabe
-  const segs = mdInline(text, t, baseStyle)
-  if (strWidth(text) <= width) return [segs]
+/**
+ * Envuelve texto con markdown inline. La sangría se aplica a **todas** las
+ * líneas, no solo a la primera: así el texto continúa alineado donde empezó.
+ * @param {string} raw texto sin sangría
+ * @param {number} width ancho total de la línea
+ * @param {number} indent sangría repetida en cada línea
+ */
+function mdInlineWrapped(raw, t, width, baseStyle, indent = 0) {
+  const pad = ' '.repeat(indent)
+  const avail = Math.max(4, width - indent)
 
-  // envuelvo palabra a palabra, reconstruyendo estilos por palabra
-  const words = text.split(/(\s+)/)
+  // cabe entera: una sola línea con la sangría delante
+  if (strWidth(raw) <= avail) {
+    return [[S(pad, baseStyle), ...mdInline(raw, t, baseStyle)]]
+  }
+
+  // se envuelve palabra a palabra, reconstruyendo los estilos por palabra
+  const words = raw.split(/(\s+)/)
   const lines = []
   let cur = []
   let curW = 0
+  let hueco = '' // espacios pendientes, solo se añaden si la palabra cabe
+
+  const cerrar = () => {
+    lines.push(cur)
+    cur = []
+    curW = 0
+    hueco = ''
+  }
+
   for (const word of words) {
     if (!word) continue
+    if (word.trim() === '') {
+      if (curW > 0) hueco += word
+      continue
+    }
     const w = strWidth(word)
-    if (curW + w > width && curW > 0) {
-      lines.push(cur)
-      cur = []
-      curW = 0
-      if (word.trim() === '') continue
+    const sep = hueco ? strWidth(hueco) : 0
+    if (curW > 0 && curW + sep + w > avail) cerrar()
+    if (hueco) {
+      cur.push(S(hueco, baseStyle))
+      curW += strWidth(hueco)
+      hueco = ''
     }
     for (const [txt, st] of mdInline(word, t, baseStyle)) cur.push(S(txt, st))
     curW += w
   }
   if (cur.length) lines.push(cur)
-  return lines.length ? lines : [[]]
+  if (!lines.length) lines.push([])
+
+  // cada línea sale con su sangría
+  return lines.map((l) => [S(pad, baseStyle), ...l])
 }
 
 // ---------------------------------------------------------------------------

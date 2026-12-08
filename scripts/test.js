@@ -313,14 +313,16 @@ await okAsync('esc interrumpe el streaming', async () => {
 })
 
 await okAsync('ratón: click en pestaña y rueda', async () => {
-  const app = makeApp()
+  const app = makeApp(100, 20) // terminal baja: el historial tiene scroll sí o sí
   await app.start()
   const [zone] = app.tabZones
   await type(app, `\x1b[<0;${zone.x + 1};1M`)
-  assert.equal(app.store.chats[0].id, app.store.activeId)
+  assert.equal(app.store.activeChats[0].id, app.store.activeId)
   const other = app.tabZones[1]
   await type(app, `\x1b[<0;${other.x + 1};1M`)
-  assert.equal(app.store.chats[1].id, app.store.activeId)
+  assert.equal(app.store.activeChats[1].id, app.store.activeId)
+  app.render() // el ratón en los tests no pasa por onData, que es quien redibuja
+  assert.ok(app.msgRender.maxScroll > 0, 'el chat debería tener scroll')
   await type(app, `\x1b[<64;10;10M`)
   assert.ok(app.store.active.scroll > 0)
   app.destroy()
@@ -803,6 +805,64 @@ await okAsync('⇧⏎ en el diálogo abierto no rompe nada', async () => {
   assert.equal(app.store.overlay?.type, 'themes')
   await type(app, '\x1b[13;2u') // ⇧⏎ con el diálogo abierto
   assert.equal(app.store.overlay?.type, 'themes', 'el diálogo sigue abierto')
+  app.destroy()
+})
+
+console.log('\napp: wrapping del texto de la IA')
+
+await okAsync('las líneas continuadas empiezan donde empezó la frase', async () => {
+  const app = makeApp(80, 30)
+  await app.start()
+  const largo = 'Esta es una frase larga que tiene que envolverse varias veces porque la ' +
+    'ventana es estrecha y así se comprueba que cada continuación respeta la sangría ' +
+    'del inicio y no se sale a la columna cero.'
+  const chat = app.store.active
+  chat.clear()
+  chat.assistant(largo)
+  app.render()
+
+  const filas = app.screen.toPlain()
+  // las líneas del párrafo (el área de mensajes tiene 1 columna de margen)
+  const parrafo = filas.filter((f) => /(frase|continuación|columna cero)/.test(f))
+  assert.ok(parrafo.length >= 3, `el párrafo debería ocupar 3+ líneas, ocupa ${parrafo.length}`)
+  const inicio = parrafo[0].search(/\S/)
+  assert.ok(inicio >= 2, `el texto debería ir sangrado, empieza en col ${inicio}`)
+  for (const [n, l] of parrafo.entries()) {
+    assert.equal(l.search(/\S/), inicio, `línea ${n} empieza en otra columna (${l.search(/\S/)} ≠ ${inicio}): ${JSON.stringify(l.slice(0, 14))}`)
+    assert.ok(strWidth(l) <= 79, `línea ${n} se pasa del ancho`)
+  }
+  app.destroy()
+})
+
+await okAsync('una lista continúa alineada bajo su texto, no bajo el guion', async () => {
+  const app = makeApp(80, 30)
+  await app.start()
+  const chat = app.store.active
+  chat.clear()
+  chat.assistant('- primer punto de la lista que es bastante largo para tener que envolverse')
+  app.render()
+  const filas = app.screen.toPlain()
+  const primera = filas.find((f) => f.includes('primer punto'))
+  assert.ok(primera, 'debe existir la primera línea')
+  const cont = filas.find((f) => /^\s+envolverse/.test(f))
+  assert.ok(cont, `la lista debería envolverse: ${JSON.stringify(filas.slice(2, 6))}`)
+  // la continuación se alinea con el texto, no con el bullet
+  assert.equal(cont.search(/\S/), primera.search('primer'), 'la continuación debe caer bajo "primer"')
+  app.destroy()
+})
+
+await okAsync('la cita envuelve manteniendo la barra', async () => {
+  const app = makeApp(80, 30)
+  await app.start()
+  const chat = app.store.active
+  chat.clear()
+  chat.assistant('> una cita larga que debe envolverse porque no cabe en el ancho de la ventana')
+  app.render()
+  const filas = app.screen.toPlain().filter((f) => f.includes('▌'))
+  assert.ok(filas.length >= 1, 'debe haber al menos una línea de cita')
+  for (const l of filas) {
+    assert.ok(/^ {3}▌ /.test(l), `la barra debería ir tras la sangría: ${JSON.stringify(l.slice(0, 10))}`)
+  }
   app.destroy()
 })
 
