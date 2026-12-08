@@ -16,7 +16,7 @@ export default {
   toast: { bg: '#e6e8ee', border: '#c8ccd6', ok: '#0f766e', err: '#b91c1c', warn: '#b45309' },
   separator: { fg: '#d3d7e0' },
   messages: { bg: '#f2f3f7', fg: '#262a33', scrollbar: '#d3d7e0', scrollbarThumb: '#2563eb' },
-  msgUser: { border: '#2563eb', bg: '#ffffff', fg: '#262a33', title: '#1d4ed8', titleBg: '#e6e8ee' },
+  msgUser: { border: '#2563eb', bg: "#f2f3f7", fg: '#262a33', title: '#1d4ed8', titleBg: "#f2f3f7" },
   msgAssistant: { bar: '#0f766e', title: '#0f766e', model: '#8a90a0', fg: '#262a33', strong: '#111318', em: '#b45309' },
   msgTool: { icon: '#2563eb', name: '#1d4ed8', args: '#4b5262', ok: '#0f766e', err: '#b91c1c', run: '#b45309', meta: '#8a90a0', bg: '#e6e8ee' },
   toolOutput: { fg: '#4b5262', bg: '#e6e8ee', border: '#d3d7e0' },

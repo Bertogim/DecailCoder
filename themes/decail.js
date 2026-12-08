@@ -80,10 +80,10 @@ export default {
   // mensaje del usuario
   msgUser: {
     border: '#4f8ef7',
-    bg: '#131a26',
+    bg: "#0d1017",
     fg: '#c8d0e0',
     title: '#7aa7f5',
-    titleBg: '#11151f',
+    titleBg: "#0d1017",
   },
 
   // mensaje del asistente
