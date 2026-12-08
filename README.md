@@ -71,7 +71,7 @@ contexto y tokens.
 | `CTRL+⏎` | **poner en cola**: se envía cuando la IA acabe |
 | `⇧⏎` | salto de línea (la caja crece hasta 6 filas) |
 | `CTRL+J` · `⌥⏎` | salto de línea, por si tu terminal no distingue `⇧⏎` |
-| `CTRL+W` | selector de chats |
+| `CTRL+W` | selector de sesiones (todos los chats) |
 | `CTRL+D` | selector de modelo de IA |
 | `↑` `↓` | historial de prompts (o mover el cursor si hay varias líneas) |
 | `1…9` | ir a la pestaña n (con la caja vacía) |
