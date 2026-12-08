@@ -71,7 +71,8 @@ export function renderTabbar(screen, t, rect, store, extra = {}) {
     col += tabW
   }
 
-  // --- botón "+" (pegado a la última pestaña) ------------------------------
+  // --- botón "+" (con 1 carácter de separación de las pestañas) -------------
+  col += 1
   screen.text(col, y, t.glyphs.plus, { fg: t.tabPlus.fg, bg: T.bg })
   zones.push({ chatId: '__new__', x: col, w: 1 })
 
