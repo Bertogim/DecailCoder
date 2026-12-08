@@ -10,9 +10,10 @@ import { BOX } from '../core/ansi.js'
  * Dibuja un overlay centrado con lista de opciones y scroll.
  * El overlay puede llevar `scrollTop` (fila visible más arriba); si no, se
  * calcula para mantener `index` a la vista.
+ * @returns {Array<{index, x, y, w}>} zonas clicables de cada fila
  */
 export function renderOverlay(screen, t, overlay, width, height) {
-  if (!overlay) return
+  if (!overlay) return []
   const all = overlay.items || []
 
   const boxW = Math.min(width - 4, Math.max(44, overlay.minWidth || 46))
@@ -36,17 +37,20 @@ export function renderOverlay(screen, t, overlay, width, height) {
         ? 'atajos de teclado'
         : overlay.type === 'commands'
           ? 'comandos'
-          : overlay.type === 'agents'
-            ? 'agentes'
-            : overlay.title || 'selector'
+          : overlay.type === 'cd'
+            ? 'carpetas'
+            : overlay.type === 'agents'
+              ? 'agentes'
+              : overlay.title || 'selector'
 
-  // --- ventana visible (para poder poner los indicadores en el título) -----
+  // --- ventana visible (para los indicadores del título) -------------------
   const top = clampScroll(overlay, all.length, rows)
   overlay.scrollTop = top
   const bottom = top + rows
 
-  // --- fila superior: ╭ título ──── n ▾ ╮ (ancho exacto) -------------------
-  const label = ` ${title} `
+  // --- fila superior: ╭ título ─ ruta ─ n ▾ ╮ (ancho exacto) ---------------
+  const ruta = overlay.path ? ` ${truncate(overlay.path, Math.floor(boxW * 0.5))} ` : ''
+  const label = ` ${title}${ruta} `
   const marks = (top > 0 ? '▴' : '') + (bottom < all.length ? '▾' : '')
   const count = ` ${all.length}${marks ? ' ' + marks : ''} `
   const fillW = Math.max(0, boxW - 2 - strWidth(label) - strWidth(count))
@@ -85,8 +89,18 @@ export function renderOverlay(screen, t, overlay, width, height) {
 
   // --- pie: pista de teclas ------------------------------------------------
   if (boxH > 3) {
-    screen.text(bx + 3, by + boxH - 2, ' ↑↓ mover   ⏎ seleccionar   esc cerrar ', { fg: p.shortcut, bg: p.bg }, boxW - 6)
+    const pista = overlay.type === 'cd'
+      ? ' ↑↓ mover   ⏎ entrar   esc cerrar '
+      : ' ↑↓ mover   ⏎ seleccionar   esc cerrar '
+    screen.text(bx + 3, by + boxH - 2, pista, { fg: p.shortcut, bg: p.bg }, boxW - 6)
   }
+
+  // --- zonas clicables: toda la fila de cada elemento -----------------------
+  const zones = []
+  for (let r = 0; r < rows; r++) {
+    zones.push({ index: top + r, x: bx + 1, y: by + 1 + r, w: boxW - 2 })
+  }
+  return zones
 }
 
 /** Calcula el desplazamiento para que `index` quede visible */

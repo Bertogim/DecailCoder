@@ -45,6 +45,17 @@ function makeApp(w = 100, h = 30, theme) {
   const out = { columns: w, rows: h, write() { return true }, on() {}, off() {} }
   const stdin = { isTTY: false, setRawMode() {}, resume() {}, pause() {}, on() {}, off() {} }
   const app = new App({ out, stdin, args: theme ? [`--theme=${theme}`] : [] })
+  // los /cd hacen chdir de verdad: se restaura al acabar cada prueba
+  const cwdAntes = process.cwd()
+  const destroyOriginal = app.destroy.bind(app)
+  app.destroy = () => {
+    try {
+      if (process.cwd() !== cwdAntes) process.chdir(cwdAntes)
+    } catch {
+      /* ignora */
+    }
+    destroyOriginal()
+  }
   return app
 }
 
@@ -863,6 +874,88 @@ await okAsync('la cita envuelve manteniendo la barra', async () => {
   for (const l of filas) {
     assert.ok(/^ {3}▌ /.test(l), `la barra debería ir tras la sangría: ${JSON.stringify(l.slice(0, 10))}`)
   }
+  app.destroy()
+})
+
+console.log('\napp: /cd navegador de carpetas')
+
+await okAsync('/cd abre la lista donde estás, con ../', async () => {
+  const app = makeApp()
+  await app.start()
+  const antes = app.store.cwd
+  await type(app, '/cd\r')
+  const ov = app.store.overlay
+  assert.equal(ov?.type, 'cd')
+  assert.equal(ov.path, antes.replace(process.env.HOME, '~'))
+  assert.equal(ov.items[0].label, '../', 'lo primero debe ser ../')
+  assert.ok(ov.items.some((i) => i.label === 'themes/'), 'debe listar las carpetas de aquí')
+  assert.equal(app.store.cwd, antes, 'solo navegar no debe cambiar la carpeta aún')
+  app.destroy()
+})
+
+await okAsync('entrar en una carpeta la fija y refresca la lista', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/cd\r')
+  const ov = app.store.overlay
+  const temas = ov.items.find((i) => i.label === 'themes/')
+  assert.ok(temas, 'debe existir themes/')
+  await type(app, '\x1b[B') // bajar hasta themes/
+  while (app.store.overlay.items[app.store.overlay.index].label !== 'themes/') {
+    await type(app, '\x1b[B')
+  }
+  await type(app, '\r')
+  assert.equal(app.store.cwd, temas.dir, 'debe entrar en themes')
+  assert.equal(app.store.overlay.type, 'cd', 'sigue navegando')
+  assert.equal(app.store.overlay.path, temas.dir.replace(process.env.HOME, '~'))
+  // y ahora ../ vuelve a subir
+  await type(app, '\x1b[A')
+  while (app.store.overlay.items[app.store.overlay.index].label !== '../') await type(app, '\x1b[A')
+  await type(app, '\r')
+  assert.equal(app.store.cwd, app.store.cwd.replace(/\/themes$/, ''))
+  app.destroy()
+})
+
+await okAsync('esc cierra y avisa de la carpeta final', async () => {
+  const app = makeApp()
+  await app.start()
+  const antes = app.store.cwd
+  await type(app, '/cd\r')
+  await type(app, '\r') // entra en la primera carpeta
+  assert.notEqual(app.store.cwd, antes)
+  await type(app, '\x1b')
+  assert.equal(app.store.overlay, null)
+  const ult = app.store.active.messages.at(-1)
+  assert.match(ult.parts[0].text, /carpeta:/)
+  app.destroy()
+})
+
+await okAsync('las filas del navegador son clicables', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/cd\r')
+  app.render()
+  const zona = app.overlayZones.find((z) => app.store.overlay.items[z.index].label === 'themes/')
+  assert.ok(zona, 'debe haber zona para themes/')
+  await type(app, `\x1b[<0;${zona.x + 3};${zona.y + 1}M`)
+  assert.ok(app.store.cwd.endsWith('/themes'), `debería estar en themes: ${app.store.cwd}`)
+  app.destroy()
+})
+
+await okAsync('el diálogo hace scroll si hay muchas carpetas', async () => {
+  const app = makeApp(100, 14) // pantalla baja: solo caben 4 filas
+  await app.start()
+  app.store.cwd = '/usr'
+  app.openCd()
+  const ov = app.store.overlay
+  assert.ok(ov.items.length > 4, `debe haber muchas carpetas, hay ${ov.items.length}`)
+  app.render()
+  assert.ok(
+    app.overlayZones.length < ov.items.length,
+    `la ventana debe recortar (${app.overlayZones.length} de ${ov.items.length})`,
+  )
+  for (let i = 0; i < app.overlayZones.length; i++) await type(app, '\x1b[B')
+  assert.ok(app.store.overlay.scrollTop > 0, 'debería desplazarse')
   app.destroy()
 })
 

@@ -124,12 +124,38 @@ para moverse.
 /theme  /tema               selector de temas
 /workspace <nombre>         crea un workspace o salta a él
 /workspace                  lista los workspaces
+/cd                         navega a otra carpeta (empieza donde estás)
 /agent build   /agent plan  modo
 /model <id>                 cambia el modelo mostrado
 /sessions  /status  /exit
 ```
 
 `/help` abre un diálogo con **scroll** si la lista no cabe en pantalla.
+
+En los diálogos (`^t`, `/help`, `/cd`) `↑↓`, `⇞⇟` y la rueda desplazan la lista,
+y **las filas son clicables** con el ratón.
+
+### `/cd` — navegador de carpetas
+
+Abre la lista donde estés, con `../` para subir y las carpetas del directorio
+(primero las visibles, luego las ocultas, ordenadas). Cada una pone cuántas
+carpetas contiene.
+
+```
+ ╭ carpetas ~/mi/proyecto ───────────────────── 6 ╮
+ │  ❯ ../                    subir un nivel       │
+ │    bin/                   vacía                │
+ │    scripts/               vacía                │
+ │    src/                   4 carpetas           │
+ │    themes/                vacía                │
+ │    .git/                  6 carpetas           │
+ │   ↑↓ mover   ⏎ entrar   esc cerrar             │
+ ╰────────────────────────────────────────────────╯
+```
+
+- `⏎` (o clic) entra en la carpeta y refresca la lista, así puedes seguir bajando
+- `esc` cierra el navegador; si acabas en otro sitio, te lo dice en el chat y
+  cambia la ruta que se ve en la barra de abajo
 
 ### Selector de temas (`^t`)
 

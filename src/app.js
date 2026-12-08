@@ -23,6 +23,7 @@ import {
 import { truncate, strWidth } from './core/text.js'
 import { copyToClipboard } from './core/clipboard.js'
 import { renderToast } from './ui/toast.js'
+import { listDirs, parentDir, shortPath } from './state/fsdir.js'
 
 export class App {
   constructor(opts = {}) {
@@ -56,6 +57,8 @@ export class App {
     this.scrollDrag = false
     this.selecting = false
     this.popupZones = []
+    this.overlayZones = []
+    this.cwdBefore = null
     this.toast = null
     this.toastTimer = null
     // función de copia (se puede sustituir en pruebas)
@@ -225,7 +228,9 @@ export class App {
     }
 
     if (this.store.overlay) {
-      renderOverlay(s, t, this.store.overlay, layout.width, layout.height)
+      this.overlayZones = renderOverlay(s, t, this.store.overlay, layout.width, layout.height)
+    } else {
+      this.overlayZones = []
     }
 
     renderFooter(s, t, layout.footer, {
@@ -523,6 +528,24 @@ export class App {
 
     if (ev.action !== 'down') return
 
+    // --- diálogo abierto: sus filas también son clicables -------------------
+    if (this.store.overlay) {
+      const zona = this.overlayZones.find((z) => ev.y === z.y && ev.x >= z.x && ev.x < z.x + z.w)
+      if (zona) {
+        const ov = this.store.overlay
+        ov.index = zona.index
+        if (ov.type === 'themes') {
+          this.previewThemeAt(ov.index)
+          this.store.closeOverlay()
+          this.setStatus(`tema ${this.store.theme.name}`, 'ok')
+        } else if (ov.type === 'cd') {
+          this.cdEnter(ov.index)
+        }
+        return
+      }
+      return // un clic fuera del diálogo no hace nada
+    }
+
     if (ev.button === 'wheelUp') return this.scrollChat(3)
     if (ev.button === 'wheelDown') return this.scrollChat(-3)
 
@@ -750,6 +773,53 @@ export class App {
     })
   }
 
+  /** Abre el navegador de carpetas en el directorio actual */
+  openCd() {
+    this.cwdBefore = this.store.cwd
+    this.store.openOverlay(this.cdOverlay(this.store.cwd, 0))
+  }
+
+  /** Construye el diálogo de carpetas para un directorio */
+  cdOverlay(dir, index = 0) {
+    const items = []
+    const padre = parentDir(dir)
+    if (padre) items.push({ label: '../', desc: 'subir un nivel', dir: padre })
+    for (const d of listDirs(dir)) {
+      items.push({
+        label: d.name + '/',
+        desc: d.dirs ? `${d.dirs} ${d.dirs === 1 ? 'carpeta' : 'carpetas'}` : 'vacía',
+        dir: d.full,
+      })
+    }
+    if (items.length === 1) items.push({ label: '.', desc: 'aquí no hay carpetas', dir, noop: true })
+    return {
+      type: 'cd',
+      minWidth: 52,
+      index,
+      scrollTop: 0,
+      path: shortPath(dir),
+      items,
+    }
+  }
+
+  /** Entra en la carpeta seleccionada y refresca la lista */
+  cdEnter(index) {
+    const ov = this.store.overlay
+    if (!ov || ov.type !== 'cd') return
+    const item = (ov.items || [])[index]
+    if (!item || item.noop) return
+    try {
+      process.chdir(item.dir)
+      this.store.cwd = process.cwd()
+      const nuevo = this.cdOverlay(item.dir, 0)
+      this.store.openOverlay(nuevo)
+      this.render()
+      return
+    } catch (err) {
+      this.showToast(`no se puede entrar: ${err.message}`, 'err')
+    }
+  }
+
   /** Aplica un tema en modo preview (sin cerrar el selector) */
   previewTheme(name) {
     this.store.setTheme(name)
@@ -776,6 +846,7 @@ export class App {
           this.store.setTheme(this.themeBeforePicker)
           this.setStatus(`tema ${this.store.theme.name}`, 'ok')
         }
+        if (ov.type === 'cd') this.cdClose()
         this.store.closeOverlay()
         return
       case 'up':
@@ -788,15 +859,28 @@ export class App {
         this.scheduleRender()
         return
       }
-      case 'enter': {
-        const item = items[ov.index]
-        if (ov.type === 'themes' && item) {
-          this.previewTheme(item.desc)
-          this.setStatus(`tema ${item.desc}`, 'ok')
+      case 'enter':
+        if (ov.type === 'cd') {
+          this.cdEnter(ov.index)
+          return
         }
-        this.store.closeOverlay()
-        return
-      }
+        {
+          const item = items[ov.index]
+          if (ov.type === 'themes' && item) {
+            this.previewTheme(item.desc)
+            this.setStatus(`tema ${item.desc}`, 'ok')
+          }
+          this.store.closeOverlay()
+          return
+        }
+    }
+  }
+
+  /** Cierra el navegador de carpetas avisando del cambio */
+  cdClose() {
+    if (this.store.cwd !== this.cwdBefore) {
+      this.store.active?.system(`carpeta: ${shortPath(this.store.cwd)}`, 'info')
+      this.setStatus(shortPath(this.store.cwd), 'ok')
     }
   }
 

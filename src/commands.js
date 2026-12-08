@@ -10,6 +10,7 @@ export const commands = [
   { label: '/theme', desc: 'selector de temas y colores', shortcut: '^t', run: 'theme' },
   { label: '/tema', desc: 'alias de /theme', run: 'theme' },
   { label: '/workspace <nombre>', desc: 'crea o cambia de workspace', shortcut: '^⇧←→', run: 'workspace' },
+  { label: '/cd', desc: 'navega a otra carpeta (empieza donde estás)', run: 'cd' },
   { label: '/workspace', desc: 'lista los workspaces', run: 'workspace-list' },
   { label: '/agent build', desc: 'modo construir (lee y escribe)', shortcut: 'tab', run: 'agent-build' },
   { label: '/agent plan', desc: 'modo planificar (solo lectura)', shortcut: '⇧tab', run: 'agent-plan' },
@@ -44,6 +45,9 @@ export async function runCommand(app, name, arg) {
       break
     case 'theme':
       app.openThemePicker()
+      break
+    case 'cd':
+      app.openCd()
       break
     case 'workspace': {
       if (!arg.trim()) {
