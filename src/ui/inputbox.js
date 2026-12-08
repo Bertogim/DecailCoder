@@ -18,11 +18,10 @@ export function renderInput(screen, t, rect, buf, opts = {}) {
   const focused = opts.focused !== false
   const borderColor = focused ? t.input.borderFocus : t.input.border
 
-  // fondo bajo la caja (margen de 1 columna a los lados)
-  screen.fill(x, y, w, h, { bg: t.base.bg })
-  const bx = x + 1
+  // la caja ocupa TODO el ancho: sin márgenes a los lados
+  const bx = x
   const by = y
-  const bw = w - 2
+  const bw = w
   const bh = h
 
   const PREFIX = 2 // "❯ "
