@@ -1240,9 +1240,37 @@ await okAsync('el último elemento crea un chat nuevo', async () => {
   app.destroy()
 })
 
+// con muchos chats la barra se compacta: nada se sale de la pantalla, las
+// zonas siguen siendo clicables y el chat activo se lee
+await okAsync('muchos chats: la barra se compacta y nada se sale de pantalla', async () => {
+  for (const cols of [40, 60, 96]) {
+    const app = makeApp(cols, 20)
+    await app.start()
+    for (let i = 0; i < 20; i++) app.store.newChat({ title: `chat ${i + 1}` })
+    // el activo enmedio, para forzar las elipsis de los dos lados
+    app.store.activate(10)
+    app.render()
+
+    const fila = app.screen.toPlain()[0]
+    assert.ok(app.tabZones.length >= 2, `debe haber pestañas (${cols} cols)`)
+    for (const z of app.tabZones) {
+      assert.ok(z.x >= 0 && z.x + z.w <= cols, `la zona ${z.chatId} cabe: ${z.x}+${z.w} <= ${cols}`)
+      assert.ok(z.w >= 1, 'ancho de zona válido')
+      assert.ok(z.w <= 28, 'ninguna pestaña más ancha que el máximo')
+    }
+    // el contador no se pisa con las pestañas
+    assert.ok(/\d+\/\d+ chats/.test(fila), `contador visible/total: ${JSON.stringify(fila.slice(-24))}`)
+    // el activo muestra un número, no una elipsis suelta
+    assert.ok(fila.includes('11.'), `la pestaña activa es legible: ${JSON.stringify(fila)}`)
+    app.destroy()
+  }
+})
+
 await okAsync('el aviso de copiado va arriba a la derecha', async () => {
   const app = makeApp()
   await app.start()
+  // portapapeles falso: en según qué entorno xclip está pero falla sin pantalla
+  app.copier = () => ({ ok: true, via: 'test' })
   const v = (app.render(), app.msgView)
   const y = v.y + 3
   await type(app, `\x1b[<0;${v.x + 6};${y}M`)
