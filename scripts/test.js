@@ -1004,11 +1004,59 @@ await okAsync('enter completa el comando del popup y lo lanza', async () => {
 await okAsync('enter completa pero no lanza lo que lleva parámetros', async () => {
   const app = makeApp()
   await app.start()
-  await type(app, '/wor') // /workspace <nombre> y /workspace
-  assert.equal(app.popup.items.length, 2)
+  await type(app, '/wor') // el primero es /workspace (sin argumentos)
+  assert.equal(app.popup.items[0].label, '/workspace', 'el sin argumentos debe ir primero')
+  // con el primero (comando completo) se lanza el selector
   await type(app, '\r')
-  assert.ok(app.buffer.value.startsWith('/workspace'), `buffer=${app.buffer.value}`)
-  assert.equal(app.store.overlay, null, 'no debe lanzarse a medias')
+  assert.equal(app.store.overlay?.type, 'workspaces')
+  await type(app, '\x1b')
+  // eligiendo el que lleva parámetros, solo completa
+  await type(app, '/wor')
+  await type(app, '\x1b[B')
+  await type(app, '\r')
+  assert.equal(app.buffer.value, '/workspace <nombre> ', `buffer=${app.buffer.value}`)
+  assert.equal(app.store.overlay, null, 'con parámetros no se lanza')
+  app.destroy()
+})
+
+await okAsync('/workspace abre un selector bonito con los colores', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/workspace\r')
+  const ov = app.store.overlay
+  assert.equal(ov?.type, 'workspaces')
+  assert.ok(ov.items.some((i) => i.color), 'cada workspace debe llevar su color')
+  assert.equal(ov.items.at(-1).label, '+ workspace nuevo')
+  assert.equal(ov.items.some((i) => i.desc.includes('actual')), true)
+  app.destroy()
+})
+
+await okAsync('cambiar de workspace desde el selector', async () => {
+  const app = makeApp()
+  await app.start()
+  const wsInicial = app.store.workspace.name
+  await type(app, '/workspace\r')
+  const otro = app.store.overlay.items.find((i) => !i.nuevo && !i.desc.includes('actual'))
+  assert.ok(otro, 'debe haber otro workspace')
+  await type(app, '\x1b[B')
+  while (app.store.overlay.items[app.store.overlay.index].label !== otro.label) await type(app, '\x1b[B')
+  await type(app, '\r')
+  assert.equal(app.store.workspace.name, otro.label, 'debe haber cambiado')
+  assert.notEqual(app.store.workspace.name, wsInicial)
+  app.destroy()
+})
+
+await okAsync('crear un workspace nuevo desde el selector', async () => {
+  const app = makeApp()
+  await app.start()
+  const antes = app.store.workspaces.length
+  await type(app, '/workspace\r')
+  const total = app.store.overlay.items.length - 1
+  for (let i = 0; i < total; i++) await type(app, '\x1b[B')
+  await type(app, '\r')
+  assert.equal(app.store.workspaces.length, antes + 1, 'debe crearse')
+  assert.equal(app.store.workspace.name, `ws-${antes + 1}`)
+  assert.equal(app.store.activeChats.length, 1, 'con un chat dentro')
   app.destroy()
 })
 

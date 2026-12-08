@@ -574,6 +574,9 @@ export class App {
         } else if (ov.type === 'sessions') {
           this.sessionOpen((ov.items || [])[ov.index])
           this.store.closeOverlay()
+        } else if (ov.type === 'workspaces') {
+          this.workspaceOpen((ov.items || [])[ov.index])
+          this.store.closeOverlay()
         } else if (ov.type === 'cd') {
           this.cdEnter(ov.index)
         }
@@ -884,6 +887,47 @@ export class App {
     this.setStatus(`modelo ${name}`, 'info')
   }
 
+  /** Selector de workspaces (/workspace, CTRL+SHIFT+←→ alterna) */
+  openWorkspacePicker() {
+    this.store.openOverlay(this.workspaceOverlay())
+  }
+
+  /** Construye el diálogo de workspaces */
+  workspaceOverlay() {
+    const activo = this.store.activeWorkspace
+    const items = this.store.workspaces.map((w) => ({
+      label: w.name,
+      desc: `${this.store.chatsFor(w.id).length} ${this.store.chatsFor(w.id).length === 1 ? 'chat' : 'chats'}${w.id === activo ? ' · actual' : ''}`,
+      color: w.color,
+      wsId: w.id,
+    }))
+    items.push({ label: '+ workspace nuevo', desc: `se llamará ws-${this.store.workspaces.length + 1}`, nuevo: true })
+    const index = Math.max(0, this.store.workspaces.findIndex((w) => w.id === activo))
+    return { type: 'workspaces', minWidth: 52, index, scrollTop: 0, items }
+  }
+
+  /** Cambia al workspace seleccionado (o crea uno nuevo) */
+  workspaceOpen(item) {
+    if (!item) return
+    if (item.nuevo) {
+      const nombre = `ws-${this.store.workspaces.length + 1}`
+      const ws = this.store.ensureWorkspace(nombre)
+      if (!this.store.activeChats.length) {
+        this.newChat().system(`workspace ${ws.name} creado`, 'info')
+      }
+      this.setStatus(`workspace ${ws.name}`, 'ok')
+      return
+    }
+    const ws = this.store.workspaces.find((w) => w.id === item.wsId)
+    if (!ws) return
+    this.store.activeWorkspace = ws.id
+    const primero = this.store.activeChats[0]
+    if (primero) this.store.activeId = primero.id
+    else this.newChat()
+    this.store.emit('workspace')
+    this.setStatus(`workspace ${ws.name}`, 'ok')
+  }
+
   /** Abre el navegador de carpetas en el directorio actual */
   openCd() {
     this.cwdBefore = this.store.cwd
@@ -1011,6 +1055,11 @@ export class App {
           this.store.closeOverlay()
           return
         }
+        if (ov.type === 'workspaces') {
+          this.workspaceOpen(items[ov.index])
+          this.store.closeOverlay()
+          return
+        }
         {
           const item = items[ov.index]
           if (ov.type === 'themes' && item) {
@@ -1066,10 +1115,12 @@ export class App {
     if (text.startsWith('/')) {
       const [cmd, ...rest] = text.slice(1).split(/\s+/)
       const body = text.slice(1)
-      // primero el comando exacto, y si no, por prefijo
-      const match =
-        commands.find((c) => c.label.slice(1) === body) ||
-        commands.find((c) => c.label.slice(1).split(' ')[0] === cmd)
+      // primero el comando exacto; si no, el más específico (con argumentos
+      // gana al genérico: "/workspace algo" no debe abrir el selector)
+      const porPrefijo = commands
+        .filter((c) => c.label.slice(1).split(' ')[0] === cmd)
+        .sort((a, b) => b.label.length - a.label.length)
+      const match = commands.find((c) => c.label.slice(1) === body) || porPrefijo[0]
       if (match) {
         await runCommand(this, match.run, rest.join(' '))
       } else {

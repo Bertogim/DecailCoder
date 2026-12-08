@@ -73,7 +73,6 @@ contexto y tokens.
 | `CTRL+J` · `⌥⏎` | salto de línea, por si tu terminal no distingue `⇧⏎` |
 | `CTRL+W` | selector de chats |
 | `CTRL+D` | selector de modelo de IA |
-| `⇥` | completar comando (`/`) o fichero (`@`) |
 | `↑` `↓` | historial de prompts (o mover el cursor si hay varias líneas) |
 | `1…9` | ir a la pestaña n (con la caja vacía) |
 | `CTRL+←` `CTRL+→` | pestaña anterior / siguiente (del workspace visible) |
@@ -90,6 +89,22 @@ contexto y tokens.
 | arrastrar | sobre los mensajes: **selecciona y copia solo** |
 | arrastrar | sobre la barra de scroll de la derecha: la mueve |
 | pegar | funciona (bracketed paste) |
+
+### Selector de workspaces (`/workspace`)
+
+Lista los workspaces con su color, cuántos chats tienen y cuál es el actual:
+
+```
+ ╭ workspaces ─────────────────────────────── 3 ╮
+ │  ❯ ■ decail              3 chats · actual    │
+ │    ■ api-gateway         1 chat              │
+ │    + workspace nuevo     se llamará ws-3     │
+ │   ↑↓ mover   ⏎ cambiar   esc cerrar          │
+ ╰──────────────────────────────────────────────╯
+```
+
+- `⏎` cambia a ese workspace; el último elemento crea uno nuevo (`ws-N`)
+- `/workspace api-gateway` sigue funcionando directo, sin abrir el selector
 
 ### Selector de sesiones (`/sessions` o `CTRL+W`)
 
@@ -157,8 +172,8 @@ para moverse.
 /help                       atajos de teclado
 /new  /close  /clear        pestañas e historial
 /theme  /tema               selector de temas
-/workspace <nombre>         crea un workspace o salta a él
-/workspace                  lista los workspaces
+/workspace                  selector de workspaces (crear o cambiar)
+/workspace <nombre>         crea o cambia directamente
 /cd                         navega a otra carpeta (empieza donde estás)
 /agent build   /agent plan  modo
 /model <id>                 cambia el modelo mostrado

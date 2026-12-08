@@ -43,7 +43,9 @@ export function renderOverlay(screen, t, overlay, width, height) {
               ? 'modelos'
               : overlay.type === 'sessions'
                 ? 'sesiones'
-                : overlay.type === 'agents'
+                : overlay.type === 'workspaces'
+                  ? 'workspaces'
+                  : overlay.type === 'agents'
                   ? 'agentes'
                   : overlay.title || 'selector'
 
@@ -80,7 +82,10 @@ export function renderOverlay(screen, t, overlay, width, height) {
     const fg = selected ? p.selected : p.item
     const marker = selected ? t.glyphs.pointer : ' '
     screen.text(bx + 3, rowY, marker + ' ', { fg: selected ? p.selected : p.itemDim, bg: rowBg }, 2)
-    screen.text(bx + 5, rowY, it.label, { fg, bg: rowBg, bold: selected }, Math.floor(boxW * 0.42))
+    // cuadradito con el color del elemento (workspace, por ejemplo)
+    const etiquetaX = it.color ? bx + 7 : bx + 5
+    if (it.color) screen.text(bx + 5, rowY, '■', { fg: it.color, bg: rowBg, bold: true }, 1)
+    screen.text(etiquetaX, rowY, it.label, { fg, bg: rowBg, bold: selected }, Math.floor(boxW * 0.42))
     if (it.shortcut) {
       screen.text(rightEdge - strWidth(it.shortcut), rowY, it.shortcut, { fg: selected ? p.selected : p.shortcut, bg: rowBg })
     }
@@ -98,7 +103,9 @@ export function renderOverlay(screen, t, overlay, width, height) {
         ? ' ↑↓ mover   ⏎ entrar   esc cerrar '
         : overlay.type === 'sessions'
           ? ' ↑↓ mover   ⏎ abrir   x cerrar   esc salir '
-          : ' ↑↓ mover   ⏎ seleccionar   esc cerrar '
+          : overlay.type === 'workspaces'
+            ? ' ↑↓ mover   ⏎ cambiar   esc cerrar '
+            : ' ↑↓ mover   ⏎ seleccionar   esc cerrar '
     screen.text(bx + 3, by + boxH - 2, pista, { fg: p.shortcut, bg: p.bg }, boxW - 6)
   }
 

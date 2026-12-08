@@ -11,9 +11,9 @@ export const commands = [
   { label: '/clear', desc: 'vacía el historial del chat', shortcut: '^l', run: 'clear' },
   { label: '/theme', desc: 'selector de temas y colores', shortcut: '^t', run: 'theme' },
   { label: '/tema', desc: 'alias de /theme', run: 'theme' },
-  { label: '/workspace <nombre>', desc: 'crea o cambia de workspace', shortcut: '^⇧←→', run: 'workspace' },
+  { label: '/workspace', desc: 'selector de workspaces (crear o cambiar)', shortcut: '^⇧←→', run: 'workspace-list' },
+  { label: '/workspace <nombre>', desc: 'crea o cambia directamente', run: 'workspace' },
   { label: '/cd', desc: 'navega a otra carpeta (empieza donde estás)', run: 'cd' },
-  { label: '/workspace', desc: 'lista los workspaces', run: 'workspace-list' },
   { label: '/agent build', desc: 'modo construir (lee y escribe)', shortcut: 'tab', run: 'agent-build' },
   { label: '/agent plan', desc: 'modo planificar (solo lectura)', shortcut: '⇧tab', run: 'agent-plan' },
   { label: '/model', desc: 'selector de modelo de IA', shortcut: '^d', run: 'model-list' },
@@ -68,15 +68,9 @@ export async function runCommand(app, name, arg) {
       app.setStatus(`workspace ${ws.name}`, 'ok')
       break
     }
-    case 'workspace-list': {
-      const actual = store.workspace?.name
-      chat.system(
-        'workspaces: ' +
-          store.workspaces.map((w) => (w.name === actual ? `[${w.name}]` : w.name)).join('   ·   ') +
-          (store.workspaces.length > 1 ? '   (^⇧←→ para cambiar)' : ''),
-      )
+    case 'workspace-list':
+      app.openWorkspacePicker()
       break
-    }
     case 'agent-build':
       store.setAgent('build')
       chat.agent = 'build'
