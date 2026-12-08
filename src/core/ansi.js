@@ -107,6 +107,16 @@ export const MOUSE_OFF = ESC + '?1000l' + ESC + '?1002l' + ESC + '?1006l'
 export const BRACKET_PASTE_ON = ESC + '?2004h'
 export const BRACKET_PASTE_OFF = ESC + '?2004l'
 
+// --- protocolo de teclado: permite distinguir ⇧⏎ de ⏎ -----------------------
+// Mejora progresiva: los terminales que no lo soportan ignoran la secuencia y
+// todo sigue funcionando igual (⇧⏎ seguirá enviando \r).
+export const KITTY_KEYS_ON = ESC + '>1u' // kitty/ghostty/wezterm/foot
+export const KITTY_KEYS_OFF = ESC + '<u'
+export const MODIFY_OTHER_ON = ESC + '>4;2m' // xterm modifyOtherKeys
+export const MODIFY_OTHER_OFF = ESC + '>4;0m'
+export const KEYBOARD_ENHANCED_ON = KITTY_KEYS_ON + MODIFY_OTHER_ON
+export const KEYBOARD_ENHANCED_OFF = MODIFY_OTHER_OFF + KITTY_KEYS_OFF
+
 export function moveTo(row, col) {
   return ESC + (row + 1) + ';' + (col + 1) + 'H'
 }

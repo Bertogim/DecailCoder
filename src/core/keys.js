@@ -12,6 +12,16 @@ const KEY_ALIASES = {
   '\x00': 'ctrl+space',
 }
 
+/** Códigos que llegan en formato CSI-u (protocolo de teclado mejorado) */
+const CP_KEY_NAMES = {
+  9: 'tab',
+  13: 'enter',
+  27: 'escape',
+  8: 'backspace',
+  127: 'backspace',
+  32: 'space',
+}
+
 const CSI_KEY_NAMES = {
   A: 'up',
   B: 'down',
@@ -59,7 +69,7 @@ export function parseKeys(data) {
       }
       // ESC + [ ... secuencia CSI (ratón, teclas especiales)
       if (s[i + 1] === '[') {
-        const m = /^\x1b\[([\x3c-\x3f]?)([0-9;?]*)([A-Za-z~^])/.exec(s.slice(i))
+        const m = /^\x1b\[([\x3c-\x3f]?)([0-9;:?]*)([A-Za-z~^])/.exec(s.slice(i))
         if (m) {
           const [full, prefix, params, final] = m
           const ev = interpretCSI(prefix, params, final)
@@ -218,9 +228,11 @@ function interpretCSI(prefix, params, final) {
   }
 
   // --- teclas normales con modificadores ------------------------------
-  const nums = params ? params.split(';').filter(Boolean).map((n) => parseInt(n, 10)) : []
-  const main = nums[0]
-  const mod = nums[1] ? modFromNumber(nums[1]) : { shift: false, alt: false, ctrl: false, meta: false }
+  // kitty puede mandar "codigo:codigoConShift;modificadores" -> nos quedamos
+  // con el código base y con el modificador de verdad
+  const partes = params.split(';')
+  const main = parseInt(partes[0].split(':')[0], 10)
+  const mod = partes[1] !== undefined ? modFromNumber(parseInt(partes[1], 10)) : { shift: false, alt: false, ctrl: false, meta: false }
 
   // Teclas tipo \x1b[1;5C (mod + flecha) o \x1b[5~ (pag)
   let name = null
@@ -233,6 +245,15 @@ function interpretCSI(prefix, params, final) {
     name = tildeKeys[main]
   } else if (CSI_KEY_NAMES[final]) {
     name = CSI_KEY_NAMES[final]
+  }
+
+  // --- CSI-u: CSI <codepoint> ; <modificadores> u ------------------------
+  // Lo envían kitty/ghostty/wezterm/foot (protocolo >1u) y xterm con
+  // modifyOtherKeys. Es la única forma de saber si se pulsó ⇧⏎ o ⏎.
+  if (final === 'u') {
+    const name = CP_KEY_NAMES[main] || (main >= 33 ? String.fromCodePoint(main) : null)
+    if (!name) return { type: 'unknown', raw: params + final }
+    return { type: 'key', name, ...mod, raw: params + final }
   }
 
   if (!name) return { type: 'unknown', raw: params + final }

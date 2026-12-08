@@ -68,7 +68,8 @@ contexto y tokens.
 | tecla | qué hace |
 |---|---|
 | `⏎` | enviar mensaje |
-| `⌥⏎` · `^j` | salto de línea (la caja crece hasta 6 filas) |
+| `⇧⏎` | salto de línea (la caja crece hasta 6 filas) |
+| `⌥⏎` · `^j` | salto de línea, por si tu terminal no distingue `⇧⏎` |
 | `⇥` | completar comando (`/`) o fichero (`@`) |
 | `↑` `↓` | historial de prompts (o mover el cursor si hay varias líneas) |
 | `1…9` | ir a la pestaña n (con la caja vacía) |
@@ -279,3 +280,7 @@ El resto de la UI (scroll, spinner, render) ya funciona sola.
 - Sin dependencias npm. Solo Node ≥ 18.
 - El render es por diff: si no cambia nada, no se escribe nada por la terminal.
 - Si la terminal mide menos de 40×12, avisa en lugar de romperse.
+- `⇧⏎` funciona activando el protocolo de teclado al arrancar
+  (`ESC[>1u` de kitty/ghostty/wezterm/foot + `modifyOtherKeys` de xterm) y
+  restaurándolo al salir. Es mejora progresiva: en terminales que no lo
+  soportan la secuencia se ignora y nada cambia.

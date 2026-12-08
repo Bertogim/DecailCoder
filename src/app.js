@@ -18,6 +18,7 @@ import { textPart, toolPart } from './state/chat.js'
 import { themes } from '../themes/index.js'
 import {
   ENTER_ALT, EXIT_ALT, HIDE_CURSOR, SHOW_CURSOR, MOUSE_ON, MOUSE_OFF, BRACKET_PASTE_ON, BRACKET_PASTE_OFF,
+  KEYBOARD_ENHANCED_ON, KEYBOARD_ENHANCED_OFF,
 } from './core/ansi.js'
 import { truncate, strWidth } from './core/text.js'
 import { copyToClipboard } from './core/clipboard.js'
@@ -65,7 +66,7 @@ export class App {
 
   async start() {
     this.seedChats()
-    this.out.write(ENTER_ALT + HIDE_CURSOR + BRACKET_PASTE_ON)
+    this.out.write(ENTER_ALT + HIDE_CURSOR + BRACKET_PASTE_ON + KEYBOARD_ENHANCED_ON)
     if (this.in.isTTY && this.in.setRawMode) this.in.setRawMode(true)
     this.in.resume()
     this.enableMouse()
@@ -117,7 +118,7 @@ export class App {
     this.in.pause?.()
     if (this.in.isTTY && this.in.setRawMode) this.in.setRawMode(false)
     this.disableMouse()
-    this.out.write(SHOW_CURSOR + BRACKET_PASTE_OFF + EXIT_ALT)
+    this.out.write(SHOW_CURSOR + BRACKET_PASTE_OFF + KEYBOARD_ENHANCED_OFF + EXIT_ALT)
   }
 
   quit() {
@@ -308,6 +309,15 @@ export class App {
       // ⏎ siempre envía: el popup es solo una ayuda visual
     }
 
+    // ⏎ envía. ⇧⏎, ⌥⏎ y ^⏎ meten un salto de línea.
+    // (se comprueba antes de los atajos globales para que ^⏎ no se lo coma ctrl)
+    if (name === 'enter' && (ev.alt || ev.shift || ev.ctrl)) {
+      this.buffer.insert('\n')
+      this.inputLines = Math.min(6, this.buffer.lineCount)
+      this.afterEdit()
+      return
+    }
+
     // --- atajos globales ------------------------------------------------------
     if (ev.ctrl) {
       switch (name) {
@@ -323,6 +333,11 @@ export class App {
         case 'c':
           this.buffer.value = ''
           return this.afterEdit()
+        case 'j':
+          // ^j (LF) también mete salto de línea
+          this.buffer.insert('\n')
+          this.inputLines = Math.min(6, this.buffer.lineCount)
+          return this.afterEdit()
         case 'u': {
           const cur = this.buffer.lines[this.buffer.cy]
           this.buffer.lines[this.buffer.cy] = cur.slice(this.buffer.cx)
@@ -332,7 +347,8 @@ export class App {
       return
     }
 
-    if (ev.alt && name === 'enter') {
+    // ⏎ envía. ⇧⏎, ⌥⏎ y ^⏎ meten un salto de línea.
+    if (name === 'enter' && (ev.alt || ev.shift || ev.ctrl)) {
       this.buffer.insert('\n')
       this.inputLines = Math.min(6, this.buffer.lineCount)
       this.afterEdit()
@@ -751,6 +767,8 @@ export class App {
   onOverlayKey(ev) {
     const ov = this.store.overlay
     const items = ov.items || []
+    // ⇧⏎ / ⌥⏎ / ^⏎ no hacen nada en un diálogo (no deben cerrarlo)
+    if (ev.name === 'enter' && (ev.alt || ev.shift || ev.ctrl)) return
     switch (ev.name) {
       case 'escape':
         // esc deja el tema que había antes de abrir el selector

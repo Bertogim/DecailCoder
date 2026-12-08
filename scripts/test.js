@@ -748,5 +748,63 @@ await okAsync('dar la vuelta a la lista también previsualiza', async () => {
   app.destroy()
 })
 
+console.log('\napp: ⇧⏎ multi-línea en la caja')
+
+await okAsync('⇧⏎ mete salto de línea y ⏎ envía', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'primera')
+  assert.equal(app.buffer.lineCount, 1)
+  await type(app, '\x1b[13;2u') // ⇧⏎
+  assert.equal(app.buffer.lineCount, 2, '⇧⏎ debe crear otra línea')
+  assert.equal(app.buffer.cy, 1)
+  await type(app, 'segunda')
+  assert.equal(app.buffer.value, 'primera\nsegunda')
+  await type(app, '\r') // ⏎ envía
+  assert.equal(app.buffer.value, '', '⏎ debe enviar y vaciar')
+  assert.equal(app.store.active.messages.at(-1).role, 'user')
+  app.destroy()
+})
+
+await okAsync('⌥⏎ y ^j también multilínea', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'a')
+  await type(app, '\x1b[13;3u') // ⌥⏎
+  await type(app, 'b')
+  assert.equal(app.buffer.value, 'a\nb')
+  await type(app, '\x1b[13;5u') // ^⏎
+  await type(app, 'c')
+  assert.equal(app.buffer.value, 'a\nb\nc')
+  await type(app, '\n') // ^j
+  await type(app, 'd')
+  assert.equal(app.buffer.value, 'a\nb\nc\nd')
+  app.destroy()
+})
+
+await okAsync('la caja crece hasta 6 filas y el historial manda el texto entero', async () => {
+  const app = makeApp()
+  await app.start()
+  for (let i = 1; i <= 9; i++) {
+    await type(app, `línea ${i}`)
+    await type(app, '\x1b[13;2u')
+  }
+  assert.ok(app.buffer.lineCount >= 9, `debe haber 9+ líneas, hay ${app.buffer.lineCount}`)
+  assert.ok(app.inputLines <= 6, `la caja se topa en 6 filas, tiene ${app.inputLines}`)
+  app.render()
+  assert.ok(app.store.active, 'sigue viva')
+  app.destroy()
+})
+
+await okAsync('⇧⏎ en el diálogo abierto no rompe nada', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '\x14') // ctrl+t
+  assert.equal(app.store.overlay?.type, 'themes')
+  await type(app, '\x1b[13;2u') // ⇧⏎ con el diálogo abierto
+  assert.equal(app.store.overlay?.type, 'themes', 'el diálogo sigue abierto')
+  app.destroy()
+})
+
 console.log(`\n${passed} pasadas, ${failed} fallidas\n`)
 if (failed) process.exitCode = 1

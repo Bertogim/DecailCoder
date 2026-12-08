@@ -107,7 +107,8 @@ export async function runCommand(app, name, arg) {
 export function helpItems() {
   return [
     { label: '⏎', desc: 'enviar mensaje', shortcut: 'enter' },
-    { label: '⌥⏎ / ^j', desc: 'salto de línea', shortcut: 'alt+enter' },
+    { label: '⇧⏎', desc: 'salto de línea', shortcut: 'shift+enter' },
+    { label: '⌥⏎ / ^j', desc: 'salto de línea (si ⇧⏎ no va)', shortcut: 'alt+enter' },
     { label: '⇥', desc: 'completar comando o fichero', shortcut: 'tab' },
     { label: '^n', desc: 'chat nuevo (otra pestaña)', shortcut: 'ctrl+n' },
     { label: '^w', desc: 'cerrar pestaña', shortcut: 'ctrl+w' },
