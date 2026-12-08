@@ -39,9 +39,9 @@ export function systemPart(text, level = 'info') {
   return { type: 'system', text, level }
 }
 
-/** Crea un mensaje */
-export function makeMessage(role, parts = []) {
-  return { id: uid('m'), role, parts, time: new Date() }
+/** Crea un mensaje. `meta` guarda el agente/modelo con el que se generó. */
+export function makeMessage(role, parts = [], meta = {}) {
+  return { id: uid('m'), role, parts, time: new Date(), agent: meta.agent || null, model: meta.model || null }
 }
 
 /** Un chat = una pestaña */
@@ -77,7 +77,8 @@ export class Chat {
   /** Mensaje del asistente (acepta partes o texto) */
   assistant(parts) {
     const list = typeof parts === 'string' ? [textPart(parts)] : parts
-    return this.add(makeMessage('assistant', list))
+    // se queda con el agente/modelo de este chat en el momento de generarse
+    return this.add(makeMessage('assistant', list, { agent: this.agent, model: this.model }))
   }
 
   /** Mensaje del sistema (avisos, errores) */

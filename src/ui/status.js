@@ -21,7 +21,6 @@ export function renderStatus(screen, t, rect, state) {
     left.push([state.label || 'trabajando…', { fg: st.accent }])
     left.push(['   ⌁ esc para interrumpir', { fg: st.warn, dim: true }])
   } else {
-    left.push([t.glyphs.dot + ' ', { fg: st.ok }])
     left.push([state.label || 'listo', { fg: st.fg }])
   }
   let col = x + 1

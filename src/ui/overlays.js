@@ -39,9 +39,13 @@ export function renderOverlay(screen, t, overlay, width, height) {
           ? 'comandos'
           : overlay.type === 'cd'
             ? 'carpetas'
-            : overlay.type === 'agents'
-              ? 'agentes'
-              : overlay.title || 'selector'
+            : overlay.type === 'models'
+              ? 'modelos'
+              : overlay.type === 'chats'
+                ? 'chats'
+                : overlay.type === 'agents'
+                  ? 'agentes'
+                  : overlay.title || 'selector'
 
   // --- ventana visible (para los indicadores del título) -------------------
   const top = clampScroll(overlay, all.length, rows)
@@ -89,9 +93,12 @@ export function renderOverlay(screen, t, overlay, width, height) {
 
   // --- pie: pista de teclas ------------------------------------------------
   if (boxH > 3) {
-    const pista = overlay.type === 'cd'
-      ? ' ↑↓ mover   ⏎ entrar   esc cerrar '
-      : ' ↑↓ mover   ⏎ seleccionar   esc cerrar '
+    const pista =
+      overlay.type === 'cd'
+        ? ' ↑↓ mover   ⏎ entrar   esc cerrar '
+        : overlay.type === 'chats'
+          ? ' ↑↓ mover   ⏎ abrir   esc cerrar '
+          : ' ↑↓ mover   ⏎ seleccionar   esc cerrar '
     screen.text(bx + 3, by + boxH - 2, pista, { fg: p.shortcut, bg: p.bg }, boxW - 6)
   }
 

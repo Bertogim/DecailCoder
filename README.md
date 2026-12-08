@@ -67,27 +67,42 @@ contexto y tokens.
 
 | tecla | qué hace |
 |---|---|
-| `⏎` | enviar mensaje |
+| `⏎` | enviar mensaje (si estás escribiendo un comando, primero lo completa) |
+| `CTRL+⏎` | **poner en cola**: se envía cuando la IA acabe |
 | `⇧⏎` | salto de línea (la caja crece hasta 6 filas) |
-| `⌥⏎` · `^j` | salto de línea, por si tu terminal no distingue `⇧⏎` |
+| `CTRL+J` · `⌥⏎` | salto de línea, por si tu terminal no distingue `⇧⏎` |
+| `CTRL+W` | selector de chats |
+| `CTRL+D` | selector de modelo de IA |
 | `⇥` | completar comando (`/`) o fichero (`@`) |
 | `↑` `↓` | historial de prompts (o mover el cursor si hay varias líneas) |
 | `1…9` | ir a la pestaña n (con la caja vacía) |
-| `^←` `^→` | pestaña anterior / siguiente (del workspace visible) |
-| `^⇧←` `^⇧→` | cambiar de workspace |
-| `^n` | chat nuevo |
-| `^w` | cerrar pestaña |
-| `^t` | selector de temas **con vista previa** |
-| `^l` | vaciar el chat |
+| `CTRL+←` `CTRL+→` | pestaña anterior / siguiente (del workspace visible) |
+| `CTRL+SHIFT+← →` | cambiar de workspace |
+| `CTRL+N` | chat nuevo |
+| `CTRL+T` | selector de temas **con vista previa** |
+| `CTRL+L` | vaciar el chat |
 | `⇞` `⇟` · rueda | desplazar el historial |
-| `^↑` `^↓` | seleccionar mensaje |
+| `CTRL+↑` `CTRL+↓` | seleccionar mensaje |
 | `o` | expandir/contraer la salida de una tool |
 | `esc` | interrumpir el stream / cerrar diálogo |
-| `^q` | salir |
+| `CTRL+C` (o `^q`) | salir |
 | click | en las pestañas de arriba |
 | arrastrar | sobre los mensajes: **selecciona y copia solo** |
 | arrastrar | sobre la barra de scroll de la derecha: la mueve |
 | pegar | funciona (bracketed paste) |
+
+### Cola de mensajes (`CTRL+⏎`)
+
+Si la IA está respondiendo, lo que escribas con `CTRL+⏎` se queda **abajo del
+historial** en un panel «en cola», sin mezclarse con lo ya enviado. Cuando la
+IA termina, se envían en orden. Con `⏎` normal, si está ocupada, se encola igual.
+
+```
+ ╭ en cola ──────────────╮
+ │ ⠧ arregla el cursor   │
+ │ ⠧ y el scroll         │
+ ╰───────────────────────╯
+```
 
 ### Seleccionar y copiar
 

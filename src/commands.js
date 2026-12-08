@@ -2,6 +2,8 @@
 // commands.js — comandos de barra (/help, /theme, /clear, ...)
 // ---------------------------------------------------------------------------
 
+import { models, findModel, modelLabel } from './models.js'
+
 export const commands = [
   { label: '/help', desc: 'muestra los atajos de teclado', shortcut: '^?', run: 'help' },
   { label: '/new', desc: 'abre un chat nuevo en otra pestaña', shortcut: '^n', run: 'new' },
@@ -14,7 +16,8 @@ export const commands = [
   { label: '/workspace', desc: 'lista los workspaces', run: 'workspace-list' },
   { label: '/agent build', desc: 'modo construir (lee y escribe)', shortcut: 'tab', run: 'agent-build' },
   { label: '/agent plan', desc: 'modo planificar (solo lectura)', shortcut: '⇧tab', run: 'agent-plan' },
-  { label: '/model <id>', desc: 'cambia el modelo mostrado', run: 'model' },
+  { label: '/model', desc: 'selector de modelo de IA', shortcut: '^d', run: 'model-list' },
+  { label: '/model <id>', desc: 'cambia el modelo directamente', run: 'model' },
   { label: '/sessions', desc: 'lista de pestañas de chat', run: 'sessions' },
   { label: '/status', desc: 'estado del sistema y contexto', run: 'status' },
   { label: '/exit', desc: 'salir de la aplicación', shortcut: '^q', run: 'exit' },
@@ -82,12 +85,22 @@ export async function runCommand(app, name, arg) {
       store.setAgent('plan')
       chat.agent = 'plan'
       break
+    case 'model-list':
+      app.openModelPicker()
+      break
     case 'model':
       if (arg) {
-        store.model = arg.trim()
-        chat.model = arg.trim()
+        const m = findModel(arg)
+        if (m) {
+          store.provider = m.provider
+          store.model = m.id
+          chat.model = m.id
+          app.setStatus(`modelo ${modelLabel(m)}`, 'ok')
+        } else {
+          chat.system(`modelo desconocido: ${arg} — usa /model para ver la lista`)
+        }
       } else {
-        app.setStatus(`uso: /model <id> — actual: ${store.model}`, 'warn')
+        app.openModelPicker()
       }
       break
     case 'sessions':
@@ -110,22 +123,26 @@ export async function runCommand(app, name, arg) {
 
 export function helpItems() {
   return [
-    { label: '⏎', desc: 'enviar mensaje', shortcut: 'enter' },
-    { label: '⇧⏎', desc: 'salto de línea', shortcut: 'shift+enter' },
-    { label: '⌥⏎ / ^j', desc: 'salto de línea (si ⇧⏎ no va)', shortcut: 'alt+enter' },
-    { label: '⇥', desc: 'completar comando o fichero', shortcut: 'tab' },
-    { label: '^n', desc: 'chat nuevo (otra pestaña)', shortcut: 'ctrl+n' },
-    { label: '^w', desc: 'cerrar pestaña', shortcut: 'ctrl+w' },
-    { label: '^←/^→', desc: 'pestaña anterior / siguiente', shortcut: 'ctrl+← →' },
-    { label: '1…9', desc: 'ir a la pestaña n', shortcut: 'digit' },
-    { label: '^t', desc: 'selector de temas', shortcut: 'ctrl+t' },
-    { label: '^l', desc: 'limpiar el chat', shortcut: 'ctrl+l' },
-    { label: '⇞ / ⇟', desc: 'desplazar el historial', shortcut: 'pgup/pgdn' },
-    { label: 'rueda', desc: 'desplazar con el ratón', shortcut: 'wheel' },
-    { label: '^↑/^↓', desc: 'seleccionar mensaje', shortcut: 'ctrl+↑ ↓' },
-    { label: 'o', desc: 'expandir/contraer tool', shortcut: 'o' },
-    { label: '↑/↓', desc: 'historial de prompts', shortcut: 'up/down' },
-    { label: 'esc', desc: 'interrumpir / cerrar diálogo', shortcut: 'esc' },
-    { label: '^q', desc: 'salir', shortcut: 'ctrl+q' },
+    { label: 'Enter', desc: 'enviar el mensaje (o completar el comando que estás escribiendo)', shortcut: 'intro' },
+    { label: 'CTRL+Enter', desc: 'poner el mensaje en cola: se envía cuando la IA acabe', shortcut: 'ctrl+intro' },
+    { label: 'Shift+Enter', desc: 'salto de línea en la caja de texto', shortcut: 'shift+intro' },
+    { label: 'CTRL+J', desc: 'salto de línea también (por si Shift+Enter no va)', shortcut: 'ctrl+j' },
+    { label: 'Tab', desc: 'completar comando (/) o fichero (@)', shortcut: 'tab' },
+    { label: 'CTRL+W', desc: 'selector de chats', shortcut: 'ctrl+w' },
+    { label: 'CTRL+D', desc: 'selector de modelo de IA', shortcut: 'ctrl+d' },
+    { label: 'CTRL+C', desc: 'salir de la aplicación', shortcut: 'ctrl+c' },
+    { label: '1 … 9', desc: 'ir a la pestaña n', shortcut: 'números' },
+    { label: 'CTRL+Flecha izq / der', desc: 'pestaña anterior / siguiente', shortcut: 'ctrl+flechas' },
+    { label: 'CTRL+SHIFT+Flecha', desc: 'cambiar de workspace', shortcut: 'ctrl+shift+flechas' },
+    { label: 'CTRL+N', desc: 'chat nuevo', shortcut: 'ctrl+n' },
+    { label: 'CTRL+T', desc: 'selector de temas', shortcut: 'ctrl+t' },
+    { label: 'CTRL+L', desc: 'limpiar el chat', shortcut: 'ctrl+l' },
+    { label: 'Re Pág / Av Pág', desc: 'desplazar el historial', shortcut: 'pgup pgdn' },
+    { label: 'Rueda del ratón', desc: 'desplazar el historial', shortcut: 'wheel' },
+    { label: 'Arrastrar', desc: 'seleccionar texto y copiarlo', shortcut: 'arrastrar' },
+    { label: 'CTRL+Flecha arriba / abajo', desc: 'seleccionar mensaje', shortcut: 'ctrl+flechas' },
+    { label: 'o', desc: 'expandir/contraer la salida de una tool', shortcut: 'o' },
+    { label: 'Flecha arriba / abajo', desc: 'historial de prompts', shortcut: 'up down' },
+    { label: 'Esc', desc: 'interrumpir el stream o cerrar un diálogo', shortcut: 'esc' },
   ]
 }

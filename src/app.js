@@ -6,13 +6,14 @@ import { Screen } from './core/screen.js'
 import { parseKeys } from './core/keys.js'
 import { computeLayout, MIN_HEIGHT, MIN_WIDTH } from './ui/layout.js'
 import { renderTabbar, renderSeparator } from './ui/tabbar.js'
-import { renderMessages, moveSelection, normalizeSelection, selectedText } from './ui/messages.js'
+import { renderMessages, renderQueued, moveSelection, normalizeSelection, selectedText } from './ui/messages.js'
 import { renderInput, renderPopup, movePopup } from './ui/inputbox.js'
 import { renderStatus, renderFooter } from './ui/status.js'
 import { renderOverlay, moveOverlay } from './ui/overlays.js'
 import { Store } from './state/store.js'
 import { TextBuffer } from './ui/editor.js'
 import { matchCommands, commands, runCommand, helpItems } from './commands.js'
+import { models, modelLabel } from './models.js'
 import { runTurn, seedWelcome, seedDemo, fileTree, Token } from './ai/fake.js'
 import { textPart, toolPart } from './state/chat.js'
 import { themes } from '../themes/index.js'
@@ -223,6 +224,11 @@ export class App {
       this.popupZones = []
     }
 
+    // mensajes en cola: se dibujan abajo, sin mezclarse con el historial
+    if (this.queue.length) {
+      renderQueued(s, t, layout.messages, this.queue, { spinnerFrame: this.frame })
+    }
+
     if (this.toast) {
       renderToast(s, t, layout.messages, this.toast)
     }
@@ -306,30 +312,48 @@ export class App {
     }
 
     // --- popup de autocompletado --------------------------------------------
+    // ⏎ completa el comando/fichero que estás escribiendo, y si ya queda un
+    // comando válido, lo lanza directamente.
+    if (this.popup && this.popup.items.length && name === 'enter') {
+      this.applyPopup()
+      const texto = this.buffer.value.trim()
+      // si al completar queda un comando completo (sin parámetros que rellenar)
+      // se lanza directamente; si lleva un <placeholder>, se deja escribirlo
+      const listo = commands.some(
+        (c) => c.label.slice(1) === texto.slice(1) && !c.label.includes('<'),
+      )
+      if (listo) this.submit()
+      return
+    }
     if (this.popup && this.popup.items.length) {
       if (name === 'up') return movePopup(this.popup, -1)
       if (name === 'down') return movePopup(this.popup, 1)
       if (name === 'escape') { this.popup = null; return }
       if (name === 'tab') return this.applyPopup()
-      // ⏎ siempre envía: el popup es solo una ayuda visual
     }
 
-    // ⏎ envía. ⇧⏎, ⌥⏎ y ^⏎ meten un salto de línea.
-    // (se comprueba antes de los atajos globales para que ^⏎ no se lo coma ctrl)
-    if (name === 'enter' && (ev.alt || ev.shift || ev.ctrl)) {
+    // ⏎ envía. ⇧⏎, ⌥⏎ y ^j meten un salto de línea. ^⏎ lo pone en cola.
+    // (va antes de los atajos globales para que ctrl no se lo coma)
+    if (name === 'enter' && (ev.alt || ev.shift)) {
       this.buffer.insert('\n')
       this.inputLines = Math.min(6, this.buffer.lineCount)
       this.afterEdit()
+      return
+    }
+    if (name === 'enter' && ev.ctrl) {
+      this.enqueue()
       return
     }
 
     // --- atajos globales ------------------------------------------------------
     if (ev.ctrl) {
       switch (name) {
-        case 'q': return this.quit()
+        case 'q': return this.quit()      // sigue funcionando, pero CTRL+C es el de salir
+        case 'c': return this.quit()
         case 't': return this.openThemePicker()
         case 'n': return this.newChat()
-        case 'w': return this.store.closeChat(this.store.activeId)
+        case 'w': return this.openChatPicker()
+        case 'd': return this.openModelPicker()
         case 'l': return this.clearChat()
         case 'up': return this.selectMessage(-1)
         case 'down': return this.selectMessage(1)
@@ -538,6 +562,13 @@ export class App {
           this.previewThemeAt(ov.index)
           this.store.closeOverlay()
           this.setStatus(`tema ${this.store.theme.name}`, 'ok')
+        } else if (ov.type === 'models') {
+          this.previewModelAt(ov.index)
+          this.store.closeOverlay()
+        } else if (ov.type === 'chats') {
+          const item = (ov.items || [])[ov.index]
+          if (item) this.store.activate(this.store.activeChats.findIndex((c) => c.id === item.chatId))
+          this.store.closeOverlay()
         } else if (ov.type === 'cd') {
           this.cdEnter(ov.index)
         }
@@ -773,6 +804,45 @@ export class App {
     })
   }
 
+  /** Selector de chats (^W): lista los del workspace activo */
+  openChatPicker() {
+    const chats = this.store.activeChats
+    const activeId = this.store.activeId
+    this.store.openOverlay({
+      type: 'chats',
+      minWidth: 52,
+      index: Math.max(0, chats.findIndex((c) => c.id === activeId)),
+      scrollTop: 0,
+      items: chats.map((c) => ({
+        label: truncate(c.title, 30),
+        desc: c.busy ? 'en marcha' : `${c.messages.length} mensajes`,
+        chatId: c.id,
+      })),
+    })
+  }
+
+  /** Selector de modelo (^D) */
+  openModelPicker() {
+    this.modelBefore = { provider: this.store.provider, model: this.store.model }
+    const actual = `${this.store.provider}/${this.store.model}`
+    this.store.openOverlay({
+      type: 'models',
+      minWidth: 56,
+      index: Math.max(0, models.findIndex((m) => modelLabel(m) === actual)),
+      scrollTop: 0,
+      items: models.map((m) => ({ label: modelLabel(m), desc: m.desc })),
+    })
+  }
+
+  /** Aplica un modelo (vista previa o elección) */
+  previewModel(name) {
+    const m = models.find((x) => modelLabel(x) === name)
+    if (!m) return
+    this.store.provider = m.provider
+    this.store.model = m.id
+    this.setStatus(`modelo ${name}`, 'info')
+  }
+
   /** Abre el navegador de carpetas en el directorio actual */
   openCd() {
     this.cwdBefore = this.store.cwd
@@ -834,6 +904,14 @@ export class App {
     if (item && item.desc) this.previewTheme(item.desc)
   }
 
+  /** Vista previa del modelo según la fila seleccionada */
+  previewModelAt(index) {
+    const ov = this.store.overlay
+    if (!ov || ov.type !== 'models') return
+    const item = (ov.items || [])[index]
+    if (item && item.label) this.previewModel(item.label)
+  }
+
   onOverlayKey(ev) {
     const ov = this.store.overlay
     const items = ov.items || []
@@ -846,6 +924,11 @@ export class App {
           this.store.setTheme(this.themeBeforePicker)
           this.setStatus(`tema ${this.store.theme.name}`, 'ok')
         }
+        if (ov.type === 'models' && this.modelBefore) {
+          this.store.provider = this.modelBefore.provider
+          this.store.model = this.modelBefore.model
+          this.setStatus(`modelo ${this.store.provider}/${this.store.model}`, 'ok')
+        }
         if (ov.type === 'cd') this.cdClose()
         this.store.closeOverlay()
         return
@@ -856,12 +939,25 @@ export class App {
         const delta = ev.name === 'up' ? -1 : ev.name === 'down' ? 1 : ev.name === 'pageup' ? -5 : 5
         moveOverlay(ov, delta)
         this.previewThemeAt(ov.index)
+        this.previewModelAt(ov.index)
         this.scheduleRender()
         return
       }
       case 'enter':
         if (ov.type === 'cd') {
           this.cdEnter(ov.index)
+          return
+        }
+        if (ov.type === 'models') {
+          const item = items[ov.index]
+          if (item) this.previewModel(item.label)
+          this.store.closeOverlay()
+          return
+        }
+        if (ov.type === 'chats') {
+          const item = items[ov.index]
+          if (item) this.store.activate(this.store.activeChats.findIndex((c) => c.id === item.chatId))
+          this.store.closeOverlay()
           return
         }
         {
@@ -885,6 +981,27 @@ export class App {
   }
 
   // ------------------------------------------------------------------ enviar
+
+  /** Mete el mensaje en cola: se enviará cuando la IA acabe */
+  enqueue() {
+    const text = this.buffer.value.trim()
+    if (!text) return
+    this.queue.push({ text, at: Date.now() })
+    this.buffer.value = ''
+    this.inputLines = 1
+    this.history.push(text)
+    this.historyIndex = -1
+    this.popup = null
+    const chat = this.store.active
+    if (!chat) return
+    // si la IA está ocupada se queda dibujado abajo; si no, sale ya
+    if (chat.busy) {
+      this.setStatus(`${this.queue.length} en cola`, 'warn')
+    } else {
+      this.processQueue(text)
+    }
+    this.scheduleRender()
+  }
 
   async submit() {
     const text = this.buffer.value.trim()
@@ -918,16 +1035,17 @@ export class App {
     if (chat.messages.filter((m) => m.role === 'user').length === 0) {
       chat.title = truncate(text.split('\n')[0], 24)
     }
-    chat.user(text)
 
     if (chat.busy) {
-      this.queue.push(text)
-      this.setStatus('en cola…', 'warn')
+      // la IA está ocupada: se queda en cola y se dibuja abajo
+      this.queue.push({ text, at: Date.now() })
+      this.setStatus(`${this.queue.length} en cola`, 'warn')
       this.estimateTokens()
       this.scheduleRender()
       return
     }
 
+    // libre: processQueue es quien mete el mensaje en el historial
     await this.processQueue(text)
   }
 
@@ -935,15 +1053,21 @@ export class App {
     while (text) {
       const chat = this.store.active
       if (!chat) return
+      // el texto puede venir como {text} (en cola) o como string (directo)
+      const mensaje = typeof text === 'string' ? text : text.text
       const token = new Token()
       this.token = token
       chat.setBusy(true)
+      // al empezar a procesarlo deja de estar "en cola"
+      this.queue = this.queue.filter((q) => q.text !== mensaje)
       this.ensureTimer()
       this.estimateTokens()
       this.scheduleRender()
 
       try {
-        await runTurn(chat, text, this, token)
+        // el mensaje entra en el historial cuando le toca salir, no antes
+        chat.user(mensaje)
+        await runTurn(chat, mensaje, this, token)
       } catch (err) {
         chat.system('error: ' + err.message, 'error')
       }

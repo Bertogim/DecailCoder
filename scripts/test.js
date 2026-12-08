@@ -779,19 +779,21 @@ await okAsync('⇧⏎ mete salto de línea y ⏎ envía', async () => {
   app.destroy()
 })
 
-await okAsync('⌥⏎ y ^j también multilínea', async () => {
+await okAsync('⌥⏎ y ^j meten salto de línea, ^⏎ encola', async () => {
   const app = makeApp()
   await app.start()
   await type(app, 'a')
   await type(app, '\x1b[13;3u') // ⌥⏎
   await type(app, 'b')
   assert.equal(app.buffer.value, 'a\nb')
-  await type(app, '\x1b[13;5u') // ^⏎
+  await type(app, '\n') // ^j
   await type(app, 'c')
   assert.equal(app.buffer.value, 'a\nb\nc')
-  await type(app, '\n') // ^j
-  await type(app, 'd')
-  assert.equal(app.buffer.value, 'a\nb\nc\nd')
+  // ^⏎ con la IA parada: sale directamente (no hay nada que esperar)
+  await type(app, '\x1b[13;5u')
+  assert.equal(app.buffer.value, '')
+  assert.equal(app.queue.length, 0, 'si no haycola que hacer, se envía ya')
+  await waitFor(() => app.store.active.messages.some((m) => m.role === 'user'))
   app.destroy()
 })
 
@@ -957,6 +959,146 @@ await okAsync('el diálogo hace scroll si hay muchas carpetas', async () => {
   for (let i = 0; i < app.overlayZones.length; i++) await type(app, '\x1b[B')
   assert.ok(app.store.overlay.scrollTop > 0, 'debería desplazarse')
   app.destroy()
+})
+
+console.log('\napp: cola de mensajes, atajos y selectores')
+
+await okAsync('^⏎ encola y se envía cuando la IA acaba', async () => {
+  const app = makeApp()
+  await app.start()
+  // arranca una respuesta que tarda
+  await type(app, 'explicame la arquitectura\r')
+  assert.ok(await waitFor(() => app.store.active.busy === true), 'debería empezar')
+  const antes = app.store.active.messages.length
+  // mientras tanto, encola dos mensajes
+  await type(app, 'arregla el cursor')
+  await type(app, '\x1b[13;5u')
+  await type(app, 'y el scroll')
+  await type(app, '\x1b[13;5u')
+  assert.equal(app.queue.length, 2)
+  assert.equal(app.store.active.messages.length, antes, 'aún no deben estar en el historial')
+  app.render()
+  assert.ok(app.screen.toPlain().join('\n').includes('en cola'), 'debe dibujarse el panel de cola')
+  assert.ok(app.screen.toPlain().join('\n').includes('arregla el cursor'), 'con el texto')
+  // al terminar, se envían los dos
+  assert.ok(await waitFor(() => app.queue.length === 0, 9000), 'la cola debería vaciarse')
+  const textos = app.store.active.messages.filter((m) => m.role === 'user').map((m) => m.parts[0].text)
+  assert.ok(textos.includes('arregla el cursor'), 'debe haberse enviado el primero')
+  assert.ok(textos.includes('y el scroll'), 'debe haberse enviado el segundo')
+  app.destroy()
+})
+
+await okAsync('enter completa el comando del popup y lo lanza', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/the') // popup con /theme (/tema no empieza por "the")
+  assert.equal(app.popup.items.length, 1)
+  await type(app, '\r')
+  // completa: se lanza el selector de temas
+  assert.equal(app.store.overlay?.type, 'themes')
+  assert.equal(app.buffer.value, '', 'la caja se vacía al lanzarlo')
+  await type(app, '\x1b')
+  app.destroy()
+})
+
+await okAsync('enter completa pero no lanza lo que lleva parámetros', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/wor') // /workspace <nombre> y /workspace
+  assert.equal(app.popup.items.length, 2)
+  await type(app, '\r')
+  assert.ok(app.buffer.value.startsWith('/workspace'), `buffer=${app.buffer.value}`)
+  assert.equal(app.store.overlay, null, 'no debe lanzarse a medias')
+  app.destroy()
+})
+
+await okAsync('cada mensaje conserva el agente con el que se generó', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '\t') // build -> plan
+  assert.equal(app.store.agent, 'plan')
+  await type(app, 'hola en plan\r')
+  assert.ok(await waitFor(() => app.store.active.busy === false, 8000), 'debería terminar')
+  const conPlan = app.store.active.messages.filter((m) => m.agent === 'plan').length
+  assert.ok(conPlan >= 1, `debería haber mensajes etiquetados plan: ${conPlan}`)
+  // el pintado usa el de cada mensaje, no el del chat
+  app.store.setAgent('build')
+  app.render()
+  const filas = app.screen.toPlain().join('\n')
+  assert.ok(filas.includes('▸ plan'), 'los antiguos deben seguir diciendo plan')
+  assert.ok(filas.includes('▸ build'), 'y los de build, build')
+  app.destroy()
+})
+
+await okAsync('no hay círculo antes del nombre de la IA ni en "listo"', async () => {
+  const app = makeApp()
+  await app.start()
+  app.render()
+  const filas = app.screen.toPlain()
+  const cab = filas.find((f) => f.includes('decail-1'))
+  assert.ok(cab && /^ {2,}decail-1/.test(cab), `la cabecera no debe llevar círculo: ${JSON.stringify(cab?.slice(0, 14))}`)
+  const listo = filas.find((f) => f.includes('listo'))
+  assert.ok(listo && /^ *●/.test(listo) === false, `el listo no debe llevar círculo: ${JSON.stringify(listo?.slice(0, 8))}`)
+  app.destroy()
+})
+
+await okAsync('ctrl+c sale y ctrl+w abre el selector de chats', async () => {
+  const app = makeApp()
+  await app.start()
+  let salio = false
+  app.quit = () => {
+    salio = true
+  }
+  await type(app, '\x03') // ctrl+c
+  assert.ok(salio, 'ctrl+c debe salir')
+
+  const app2 = makeApp()
+  await app2.start()
+  await type(app2, '\x17') // ctrl+w
+  assert.equal(app2.store.overlay?.type, 'chats')
+  const item = app2.store.overlay.items.find((i) => i.label.includes('fix cursor'))
+  assert.ok(item, 'debe listar los chats')
+  await type(app2, '\x1b[B') // baja hasta "fix cursor"
+  while (app2.store.overlay.items[app2.store.overlay.index].label !== item.label) await type(app2, '\x1b[B')
+  await type(app2, '\r')
+  assert.equal(app2.store.active.title, 'fix cursor')
+  app2.destroy()
+})
+
+await okAsync('ctrl+d abre el selector de modelos, con vista previa', async () => {
+  const app = makeApp()
+  await app.start()
+  const antes = `${app.store.provider}/${app.store.model}`
+  await type(app, '\x04') // ctrl+d
+  assert.equal(app.store.overlay?.type, 'models')
+  assert.ok(app.store.overlay.items.length > 3)
+  await type(app, '\x1b[B')
+  assert.notEqual(`${app.store.provider}/${app.store.model}`, antes, 'debe previsualizar')
+  const elegido = `${app.store.provider}/${app.store.model}`
+  await type(app, '\r')
+  assert.equal(`${app.store.provider}/${app.store.model}`, elegido)
+  assert.equal(app.store.overlay, null)
+  // esc restaura el anterior
+  const app2 = makeApp()
+  await app2.start()
+  const original = `${app2.store.provider}/${app2.store.model}`
+  await type(app2, '\x04')
+  await type(app2, '\x1b[B')
+  await type(app2, '\x1b[B')
+  await type(app2, '\x1b')
+  assert.equal(`${app2.store.provider}/${app2.store.model}`, original, 'esc debe restaurar')
+  app2.destroy()
+})
+
+await okAsync('la ayuda no usa símbolos raros', async () => {
+  const items = helpItems()
+  const raros = items.filter((i) => /[^ -~¡-ÿ▸←→⇞⇟…·]|[\^⏎⇧⌥⇥]/.test(i.label))
+  assert.equal(raros.length, 0, `etiquetas raras: ${raros.map((r) => r.label).join(', ')}`)
+  assert.ok(items.some((i) => i.label === 'CTRL+J'), 'debe explicar CTRL+J')
+  assert.ok(items.some((i) => i.label === 'CTRL+C'), 'debe explicar CTRL+C')
+  assert.ok(items.some((i) => i.label === 'CTRL+W'), 'debe explicar CTRL+W')
+  assert.ok(items.some((i) => i.label === 'CTRL+D'), 'debe explicar CTRL+D')
+  assert.ok(items.some((i) => i.label === 'CTRL+Enter'), 'debe explicar CTRL+Enter')
 })
 
 console.log(`\n${passed} pasadas, ${failed} fallidas\n`)

@@ -196,7 +196,13 @@ function truncateLine(s, n) {
 export function seedWelcome(chat) {
   chat.system('decail 0.1.0 — escribe /help para ver los atajos', 'info')
   chat.assistant([
-    textPart('Bienvenido a **decail**.\n\nEstructura:\n\n- pestañas arriba con tus chats (`^n` abre otra, `1…9` salta)\n- caja de entrada abajo, multi-línea\n- `^t` cambia de tema en caliente\n\nEscribe algo para probar.'),
+    textPart(
+      'Bienvenido a **decail**.\n\nEstructura:\n\n' +
+        '- pestañas arriba con tus chats (CTRL+N abre otra, 1…9 salta)\n' +
+        '- caja de entrada abajo, multi-línea (SHIFT+Enter salta de línea)\n' +
+        '- CTRL+T cambia de tema en caliente\n\n' +
+        'Escribe algo para probar.',
+    ),
   ])
 }
 

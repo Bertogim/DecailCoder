@@ -267,12 +267,13 @@ function lineSegWidth(segs) {
 
 function renderAssistantMessage(msg, t, width, chat) {
   const base = { fg: t.msgAssistant.fg }
-  const agent = chat ? chat.agent : t.info.accent
+  // cada mensaje se dibuja con el agente y el modelo que tenía al generarse
+  const agent = msg.agent || chat?.agent || 'build'
+  const model = msg.model || chat?.model || 'decail-1'
   const out = []
   const head = [
     S('  ', base),
-    S(t.glyphs.dot + ' ', { fg: t.msgAssistant.title, bold: true }),
-    S(chat?.model || 'decail-1', { fg: t.msgAssistant.title, bold: true }),
+    S(model, { fg: t.msgAssistant.title, bold: true }),
     S(' ' + t.glyphs.arrow + ' ' + agent, { fg: agent === 'plan' ? t.info.plan : t.info.accent }),
     S('   ' + fmtTime(msg.time), { fg: t.msgTool.meta }),
   ]
@@ -533,4 +534,43 @@ export function moveSelection(chat, dir) {
   idx = Math.min(ids.length - 1, Math.max(0, idx + dir))
   chat.selectedId = ids[idx]
   chat.follow = false
+}
+// ---------------------------------------------------------------------------
+// Cola de mensajes (pendientes de enviar cuando la IA acabe)
+// ---------------------------------------------------------------------------
+
+/**
+ * Dibuja los mensajes en cola como un panel abajo del historial, para que no
+ * se mezclen con lo ya enviado.
+ * @param {Array<{text:string}>} queue
+ */
+export function renderQueued(screen, t, rect, queue, extra = {}) {
+  if (!queue || !queue.length) return
+
+  const visibles = queue.slice(-3) // como máximo 3, los más nuevos abajo
+  const anchos = visibles.map((q) => strWidth(q.text))
+  const boxW = Math.min(rect.w - 2, Math.max(16, Math.max(...anchos) + 8))
+  const boxH = visibles.length + 2
+  const bx = rect.x + 1
+  // pegado abajo del área de mensajes
+  const by = rect.y + rect.h - boxH
+
+  const bg = t.status.bg
+  const border = { fg: t.msgTool.run, bg }
+  const titulo = ' en cola '
+
+  screen.fill(bx - 1, by - 1, boxW + 2, boxH + 1, { bg: t.base.bg })
+  screen.fill(bx, by, boxW, boxH, { bg })
+
+  screen.text(bx, by, BOX.rounded.tl + titulo + BOX.rounded.h.repeat(Math.max(0, boxW - 2 - strWidth(titulo))) + BOX.rounded.tr, border, boxW)
+  for (let r = 0; r < visibles.length; r++) {
+    const fila = by + 1 + r
+    screen.text(bx, fila, BOX.rounded.v, border, 1)
+    screen.text(bx + boxW - 1, fila, BOX.rounded.v, border, 1)
+    const giro = extra.spinnerFrame !== undefined
+      ? t.glyphs.spinner[extra.spinnerFrame % t.glyphs.spinner.length] + ' '
+      : t.glyphs.dot + ' '
+    screen.text(bx + 2, fila, giro + truncate(visibles[r].text, boxW - 8), { fg: t.msgTool.args, bg, italic: true }, boxW - 6)
+  }
+  screen.text(bx, by + boxH - 1, BOX.rounded.bl + BOX.rounded.h.repeat(boxW - 2) + BOX.rounded.br, border, boxW)
 }
