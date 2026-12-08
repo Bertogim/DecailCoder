@@ -63,7 +63,7 @@ export default {
   },
 
   // --- línea separadora bajo las pestañas -------------------------------
-  workspace: { label: '#5b6478', name: '#c8d0e0', evenDim: 0.62, oddDim: 0.82 },
+  workspace: { label: '#5b6478', name: '#c8d0e0', evenDim: 0.85, oddDim: 0.94, activeDim: 0.74 },
   toast: { bg: '#0f131c', border: '#2b3448', ok: '#7ee0b8', err: '#f07178', warn: '#f7c66a' },
   separator: {
     fg: '#252b3a',

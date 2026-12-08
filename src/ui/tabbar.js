@@ -2,13 +2,12 @@
 // tabbar.js — barra superior: nombre del workspace + pestañas de chats
 //
 // Cada workspace tiene un color propio (themes/*.js → bloque `workspace`).
-// Las pestañas se tiñen con ese color alternando brillo: par = más brillante,
-// impar = más apagado. Así se distinguen los chats de un vistazo.
+// Las pestañas van pegadas, sin cajas ni símbolos entre ellas: lo que las
+// delimita es el cambio de tinte (par más brillante, impar más apagada).
 // ---------------------------------------------------------------------------
 
-import { truncate, strWidth, padRight } from '../core/text.js'
+import { truncate, strWidth } from '../core/text.js'
 import { BOX, mixHex } from '../core/ansi.js'
-import { fmtTime } from '../state/chat.js'
 
 /**
  * Dibuja la barra de pestañas.
@@ -30,30 +29,35 @@ export function renderTabbar(screen, t, rect, store, extra = {}) {
   const wsName = truncate(ws.name, 18)
   screen.text(col, y, t.glyphs.workspace + ' ', { fg: accent, bg: T.bg, bold: true }, 2)
   screen.text(col + 2, y, wsName, { fg: t.workspace.name, bg: T.bg, bold: true }, 18)
-  screen.text(col + 2 + strWidth(wsName), y, ' ' + BOX.rounded.v + ' ', { fg: T.separator, bg: T.bg }, 3)
-  col += strWidth(wsName) + 6
+  // separador lateral, con un solo carácter de espacio a cada lado
+  const trasNombre = col + 2 + strWidth(wsName)
+  screen.text(trasNombre, y, ' ' + BOX.rounded.v + ' ', { fg: T.separator, bg: T.bg }, 3)
+  col = trasNombre + 3
 
   // --- pestañas -----------------------------------------------------------
+  // Fondo suave: un tinte del color del workspace sobre el fondo de la barra
+  // (nunca un bloque saturado). Sin cajas ni símbolos entre ellas.
   for (let i = 0; i < chats.length; i++) {
     const chat = chats[i]
     const active = chat.id === store.activeId
     const running = chat.busy && !active
     const num = i < 9 ? String(i + 1) : ''
 
-    // par = más brillante, impar = más apagado (sobre el color del workspace)
-    const bg = active
-      ? mixHex(accent, t.tabActive.bg, 0.1)
+    const dim = active
+      ? t.workspace.activeDim
       : i % 2 === 0
-        ? mixHex(accent, T.bg, t.workspace.evenDim)
-        : mixHex(accent, T.bg, t.workspace.oddDim)
+        ? t.workspace.evenDim
+        : t.workspace.oddDim
+    const bg = mixHex(accent, T.bg, dim)
 
-    const fg = active ? t.tabActive.fg : t.tab.fg
-    const style = { fg, bg, bold: active }
+    const style = active
+      ? { fg: accent, bg, bold: true }
+      : { fg: t.tab.fg, bg }
 
     const maxW = Math.max(5, Math.min(26, w - col - 6))
     const rawTitle = num && strWidth(chat.title) + 3 <= maxW ? `${num}. ${chat.title}` : chat.title
     const title = truncate(rawTitle, maxW)
-    const tabW = strWidth(title) + 2
+    const tabW = strWidth(title) + 2 // 1 espacio de margen a cada lado
 
     const glyph = running && extra.spinnerFrame !== undefined
       ? t.glyphs.spinner[extra.spinnerFrame % t.glyphs.spinner.length] + ' '
@@ -61,16 +65,13 @@ export function renderTabbar(screen, t, rect, store, extra = {}) {
 
     zones.push({ chatId: chat.id, x: col, w: tabW })
 
-    screen.text(col, y, BOX.rounded.tl, { fg: bg, bg: T.bg })
-    screen.fill(col + 1, y, tabW - 2, 1, { bg })
-    screen.text(col + 1, y, glyph + title, glyph ? { fg: t.tabBusy.fg, bg, bold: true } : style)
-    screen.text(col + tabW - 1, y, BOX.rounded.tr, { fg: bg, bg: T.bg })
+    screen.fill(col, y, tabW, 1, { bg })
+    screen.text(col + 1, y, glyph + title, glyph ? { fg: t.tabBusy.fg, bg, bold: true } : style, tabW - 1)
 
-    // sin separación: las pestañas van pegadas unas a otras
     col += tabW
   }
 
-  // --- botón "+" ----------------------------------------------------------
+  // --- botón "+" (pegado a la última pestaña) ------------------------------
   screen.text(col, y, t.glyphs.plus, { fg: t.tabPlus.fg, bg: T.bg })
   zones.push({ chatId: '__new__', x: col, w: 1 })
 

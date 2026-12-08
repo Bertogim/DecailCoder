@@ -20,7 +20,7 @@ node scripts/render-test.js --overlay=themes   # ver un frame sin TTY
 ## Cómo se ve
 
 ```
- ▤ decail │  ╭1. bienvenida╮╭2. revisar tabbar╮╭3. fix cursor╮+
+ ▤ decail │  1. bienvenida  2. revisar tabbar  3. fix cursor +
  ───────────────────────────────────────────────────────────────────────────────────────────────────────
    ▸   decail 0.1.0 — escribe /help para ver los atajos
    ● decail-1 ▸ build   21:02
@@ -144,13 +144,17 @@ Se ve el resultado **antes** de elegir:
 
 Cada workspace tiene un nombre y un color (se asignan en orden desde
 `WORKSPACE_COLORS` en `src/state/store.js`). La barra de pestañas solo muestra
-los chats del workspace activo, y los tiñe así:
+los chats del workspace activo, y los tiñe con un **tinte suave** de ese color
+(nunca un bloque saturado):
 
-- par → `mixHex(color, fondo, workspace.evenDim)` → más brillante
+- activa → `mixHex(color, fondo, workspace.activeDim)` y texto de color + negrita
+- par → `mixHex(color, fondo, workspace.evenDim)` → un poco más intenso
 - impar → `mixHex(color, fondo, workspace.oddDim)` → más apagado
 
-Para ajustar cuánto se apagan, edita `workspace.evenDim` / `workspace.oddDim`
-en `themes/*.js` (0 = color puro, 1 = color del fondo).
+Las pestañas van **pegadas, sin cajas ni símbolos** entre ellas: lo que las
+delimita es el cambio de tinte. Para ajustar la intensidad edita
+`workspace.activeDim / evenDim / oddDim` en `themes/*.js`
+(`0` = color puro, `1` = color del fondo).
 
 ---
 

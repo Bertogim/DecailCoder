@@ -12,7 +12,7 @@ export default {
   tabPlus: { bg: '#1d2021', fg: '#928374', hoverBg: '#3c3836', hoverFg: '#ebdbb2' },
   tabBusy: { fg: '#fe8019' },
   info: { fg: '#d3869b', label: '#928374', value: '#ebdbb2', accent: '#b8bb26', plan: '#d3869b', mode: '#83a598' },
-  workspace: { label: '#928374', name: '#ebdbb2', evenDim: 0.55, oddDim: 0.78 },
+  workspace: { label: '#928374', name: '#ebdbb2', evenDim: 0.82, oddDim: 0.92, activeDim: 0.7 },
   toast: { bg: '#1d2021', border: '#504945', ok: '#b8bb26', err: '#fb4934', warn: '#fabd2f' },
   separator: { fg: '#3c3836' },
   messages: { bg: '#282828', fg: '#ebdbb2', scrollbar: '#3c3836', scrollbarThumb: '#fabd2f' },
