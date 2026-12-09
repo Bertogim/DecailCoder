@@ -1,18 +1,18 @@
 // ---------------------------------------------------------------------------
-// layout.js — calcula el rectángulo (x, y, w, h) de cada zona de la pantalla
+// layout.js — computes the rectangle (x, y, w, h) of each screen area
 //
 //  ┌──────────────────────────────────────────┐
-//  │ chats  [#fix-auth] [#refactor] [+]  info │  tabbar      (1 fila)
+//  │ chats  [#fix-auth] [#refactor] [+]  info │  tabbar      (1 row)
 //  ├──────────────────────────────────────────┤
-//  │                                          │  separator   (1 fila)
-//  │            mensajes (scroll)             │  messages    (resto)
+//  │                                          │  separator   (1 row)
+//  │            messages (scroll)             │  messages    (the rest)
 //  │                                          │
 //  ├──────────────────────────────────────────┤
-//  │ ⚙ pensando…                   ⌁ 12% 2.4k │  status      (1 fila)
+//  │ ⚙ thinking…                   ⌁ 12% 2.4k │  status      (1 row)
 //  │ ╭──────────────────────────────────────╮ │
-//  │ │ Ask anything…                        │ │  input       (N filas)
+//  │ │ Ask anything…                        │ │  input       (N rows)
 //  │ ╰──────────────────────────────────────╯ │
-//  │  ⏎ enviar  ⇧⏎ salto de línea   ^t temas │  footer      (1 fila)
+//  │  ⏎ send   ⇧⏎ newline      ^g themes  │  footer      (1 row)
 //  └──────────────────────────────────────────┘
 // ---------------------------------------------------------------------------
 
@@ -27,7 +27,7 @@ export function computeLayout(width, height, inputLines, footerLines = 1) {
   const sepH = 1
   const statusH = 1
   const footerH = Math.max(1, footerLines)
-  const inputH = Math.min(Math.max(1, inputLines), 6) + 2 // borde + contenido
+  const inputH = Math.min(Math.max(1, inputLines), 6) + 2 // border + content
 
   const messagesH = Math.max(3, h - tabbarH - sepH - statusH - inputH - footerH)
 

@@ -1,15 +1,15 @@
 // ---------------------------------------------------------------------------
-// fsdir.js — listar carpetas de un directorio (para el comando /cd)
+// fsdir.js — list the folders of a directory (for the /cd command)
 // ---------------------------------------------------------------------------
 
 import { readdirSync } from 'node:fs'
 import path from 'node:path'
 
-const porNombre = (a, b) => a.localeCompare(b, 'es', { sensitivity: 'base' })
+const byName = (a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })
 
 /**
- * Carpetas de un directorio. Primero las visibles y luego las ocultas,
- * ambas ordenadas alfabéticamente. nunca lanza.
+ * Folders of a directory. Visible ones first, then hidden ones,
+ * both sorted alphabetically. never throws.
  * @returns {Array<{name:string, full:string, dirs:number}>}
  */
 export function listDirs(dir) {
@@ -19,33 +19,33 @@ export function listDirs(dir) {
   } catch {
     return []
   }
-  const visibles = []
-  const ocultas = []
+  const visible = []
+  const hidden = []
   for (const e of entradas) {
     if (!e.isDirectory()) continue
-    if (e.name.startsWith('.')) ocultas.push(e.name)
-    else visibles.push(e.name)
+    if (e.name.startsWith('.')) hidden.push(e.name)
+    else visible.push(e.name)
   }
-  const nombres = [...visibles.sort(porNombre), ...ocultas.sort(porNombre)]
-  return nombres.map((name) => {
+  const names = [...visible.sort(byName), ...hidden.sort(byName)]
+  return names.map((name) => {
     const full = path.join(dir, name)
-    let cuantos = 0
+    let count = 0
     try {
-      cuantos = readdirSync(full, { withFileTypes: true }).filter((e) => e.isDirectory()).length
+      count = readdirSync(full, { withFileTypes: true }).filter((e) => e.isDirectory()).length
     } catch {
-      cuantos = 0
+      count = 0
     }
-    return { name, full, dirs: cuantos }
+    return { name, full, dirs: count }
   })
 }
 
-/** Directorio padre, o null si ya estamos en la raíz */
+/** Parent directory, or null if we are already at the root */
 export function parentDir(dir) {
   const p = path.dirname(dir)
   return p === dir ? null : p
 }
 
-/** Acorta una ruta para mostrarla (~/… si empieza por home) */
+/** Shortens a path for display (~/… when it starts at home) */
 export function shortPath(dir) {
   const home = process.env.HOME
   if (home && dir.startsWith(home)) return '~' + dir.slice(home.length)

@@ -1,17 +1,26 @@
 // ---------------------------------------------------------------------------
-// editor.js — buffer de texto multi-línea con cursor (núcleo de la caja de
-// entrada). Sin dependencias, puro JavaScript.
+// editor.js — multi-line text buffer with cursor and visual wrapping.
+//
+// The text wraps cleanly BY WORDS when drawing: if a word does not fit whole on
+// the row, the break happens at the last possible space; only when there is no
+// space at all is it cut by characters. The real buffer content never changes
+// (a \n is still only what you type with ⇧⏎).
 // ---------------------------------------------------------------------------
+
+import { charWidth } from '../core/text.js'
 
 export class TextBuffer {
   constructor(initial = '') {
     this.lines = String(initial).split('\n')
     this.cy = this.lines.length - 1
     this.cx = 0
-    this.scrollX = 0
+    this.scrollY = 0 // first visible row of the box
+    this.viewWidth = 0 // real usable width (set by the box when drawing)
+    this._wrapW = -1
+    this._wrap = null
   }
 
-  /** Texto completo */
+  /** Full text */
   get value() {
     return this.lines.join('\n')
   }
@@ -20,25 +29,27 @@ export class TextBuffer {
     const lines = String(text).split('\n')
     this.lines = lines
     this.cy = lines.length - 1
-    this.cx = 0
+    // the cursor goes to the end: after recalling from history you keep typing
+    this.cx = Array.from(lines[this.cy]).length
+    this._wrap = null
   }
 
-  /** Número de líneas */
+  /** Number of lines */
   get lineCount() {
     return this.lines.length
   }
 
-  /** Línea actual como array de code points */
+  /** Current line as an array of code points */
   get current() {
     return Array.from(this.lines[this.cy])
   }
 
-  /** ¿Está vacío (o solo espacios)? */
+  /** Is it empty (or only spaces)? */
   get blank() {
     return this.value.trim() === ''
   }
 
-  /** Inserta texto (puede contener \n) en el cursor */
+  /** Inserts text (it may contain \n) at the cursor */
   insert(text) {
     if (!text) return
     const chunks = text.split('\n')
@@ -61,15 +72,17 @@ export class TextBuffer {
       this.cy += chunks.length - 1
       this.cx = Array.from(chunks[chunks.length - 1]).length
     }
+    this._wrap = null
   }
 
-  /** Borra hacia atrás */
+  /** Deletes backwards */
   backspace() {
     if (this.cx > 0) {
       const cur = this.current
       cur.splice(this.cx - 1, 1)
       this.lines[this.cy] = cur.join('')
       this.cx -= 1
+      this._wrap = null
       return
     }
     if (this.cy > 0) {
@@ -78,20 +91,23 @@ export class TextBuffer {
       this.cx = Array.from(prev).length
       this.lines.splice(this.cy - 1, 2, prev + cur)
       this.cy -= 1
+      this._wrap = null
     }
   }
 
-  /** Suprimir (delete) */
+  /** Delete (delete key) */
   del() {
     const cur = this.current
     if (this.cx < cur.length) {
       cur.splice(this.cx, 1)
       this.lines[this.cy] = cur.join('')
+      this._wrap = null
       return
     }
     if (this.cy < this.lines.length - 1) {
       const next = this.lines[this.cy + 1]
       this.lines.splice(this.cy, 2, this.lines[this.cy] + next)
+      this._wrap = null
     }
   }
 
@@ -111,18 +127,62 @@ export class TextBuffer {
     }
   }
 
+  /**
+   * Moves up one VISUAL ROW (when the line is wrapped, it moves inside it).
+   * @returns {boolean} true when it moved
+   */
   moveUp() {
+    if (this.viewWidth) {
+      const rows = this.rows(this.viewWidth)
+      const row = this.cursorRow(this.viewWidth)
+      if (row <= 0) return false
+      const from = rows[row]
+      const to = rows[row - 1]
+      const col = this.cx - from.start
+      this.cy = to.line
+      this.cx = Math.min(to.start + col, to.end)
+      this._clampCx()
+      return true
+    }
     if (this.cy === 0) return false
     this.cy -= 1
     this.cx = Math.min(this.cx, this.current.length)
     return true
   }
 
+  /**
+   * Moves down one VISUAL ROW (when the line is wrapped, it moves inside it).
+   * @returns {boolean} true when it moved
+   */
   moveDown() {
+    if (this.viewWidth) {
+      const rows = this.rows(this.viewWidth)
+      const row = this.cursorRow(this.viewWidth)
+      if (row >= rows.length - 1) return false
+      const from = rows[row]
+      const to = rows[row + 1]
+      const col = this.cx - from.start
+      this.cy = to.line
+      this.cx = Math.min(to.start + col, to.end)
+      this._clampCx()
+      return true
+    }
     if (this.cy >= this.lines.length - 1) return false
     this.cy += 1
     this.cx = Math.min(this.cx, this.current.length)
     return true
+  }
+
+  /** Can it move up a visual row? (if not, ↑ pulls the history) */
+  canUp() {
+    if (this.viewWidth) return this.cursorRow(this.viewWidth) > 0
+    return this.cy > 0
+  }
+
+  /** Can it move down a visual row? (if not, ↓ pulls the history) */
+  canDown() {
+    if (this.viewWidth) return this.cursorRow(this.viewWidth) < this.rows(this.viewWidth).length - 1
+    return this.cy < this.lines.length - 1
   }
 
   home() {
@@ -133,59 +193,73 @@ export class TextBuffer {
     this.cx = this.current.length
   }
 
-  /** Ajusta el scroll horizontal para que el cursor sea visible */
-  syncScroll(innerWidth) {
-    const pos = strWidth(this.current.slice(0, this.cx).join(''))
-    if (pos < this.scrollX) this.scrollX = Math.max(0, pos - 2)
-    if (pos >= this.scrollX + innerWidth) this.scrollX = Math.max(0, pos - innerWidth + 2)
+  _clampCx() {
+    this.cx = Math.min(this.cx, this.current.length)
   }
 
-  /** Fragmento visible de la línea actual */
-  visibleLine(row, innerWidth) {
-    const src = Array.from(this.lines[row] || '')
-    let out = ''
-    let w = 0
-    let skipped = 0
-    for (let i = 0; i < src.length; i++) {
-      const cw = charW(src[i])
-      if (skipped < this.scrollX) {
-        skipped += cw
+  // --- visual wrapping -----------------------------------------------------
+
+  /**
+   * Visible rows of the buffer for a given width (cached by width).
+   * Each row: {line, start, end, text} (start/end are code point columns
+   * inside the logical line).
+   */
+  rows(width) {
+    const w = Math.max(4, Math.floor(width))
+    if (this._wrap && this._wrapW === w) return this._wrap
+    const out = []
+    for (let li = 0; li < this.lines.length; li++) {
+      const cps = Array.from(this.lines[li])
+      if (!cps.length) {
+        out.push({ line: li, start: 0, end: 0, text: '' })
         continue
       }
-      if (w + cw > innerWidth) break
-      out += src[i]
-      w += cw
+      let i = 0
+      while (i < cps.length) {
+        let wAcc = 0
+        let end = i
+        let lastSpace = -1
+        while (end < cps.length) {
+          const cw = charWidth(cps[end].codePointAt(0))
+          if (wAcc + cw > w) break
+          if (cps[end] === ' ') lastSpace = end
+          wAcc += cw
+          end++
+        }
+        // text left over: break at the last space (clean break between
+        // words); when there is none, cut by characters
+        let brk = end
+        if (brk < cps.length && lastSpace > i) brk = lastSpace + 1
+        if (brk <= i) brk = Math.min(i + 1, cps.length)
+        out.push({ line: li, start: i, end: brk, text: cps.slice(i, brk).join('') })
+        i = brk
+      }
     }
-    return { text: out, width: w }
+    this._wrap = out
+    this._wrapW = w
+    return out
   }
 
-  /** Posición X (ancho) del cursor dentro de la línea visible */
-  cursorVisualX() {
-    return Math.max(0, strWidth(this.current.slice(0, this.cx).join('')) - this.scrollX)
+  /** The visual row the cursor is on */
+  cursorRow(width) {
+    const rows = this.rows(width)
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i]
+      if (r.line !== this.cy) continue
+      if (this.cx >= r.start && this.cx < r.end) return i
+    }
+    // at the end of the line: the last row of that line
+    for (let i = rows.length - 1; i >= 0; i--) if (rows[i].line === this.cy) return i
+    return 0
   }
-}
 
-// --- pequeñas utilidades locales (evitan ciclos de import) ---------------
-function charW(ch) {
-  const cp = ch.codePointAt(0)
-  if (cp < 32 || (cp >= 0x7f && cp < 0xa0)) return 0
-  return isWide(cp) ? 2 : 1
-}
-
-const WIDE_RANGES = [
-  [0x1100, 0x115f], [0x2e80, 0x303e], [0x3041, 0x33ff], [0x3400, 0x4dbf],
-  [0x4e00, 0x9fff], [0xac00, 0xd7a3], [0xf900, 0xfaff], [0xfe30, 0xfe6f],
-  [0xff00, 0xff60], [0x1f300, 0x1f64f], [0x1f680, 0x1f6ff], [0x1f900, 0x1f9ff],
-  [0x20000, 0x3fffd],
-]
-
-function isWide(cp) {
-  for (const [a, b] of WIDE_RANGES) if (cp >= a && cp <= b) return true
-  return false
-}
-
-function strWidth(s) {
-  let w = 0
-  for (const ch of s) w += charW(ch)
-  return w
+  /** Visual width of the current row text that sits before the cursor */
+  cursorX(width) {
+    const rows = this.rows(width)
+    const r = rows[this.cursorRow(width)]
+    const cps = Array.from(this.lines[this.cy])
+    let w = 0
+    for (let i = r.start; i < this.cx && i < cps.length; i++) w += charWidth(cps[i].codePointAt(0))
+    return w
+  }
 }

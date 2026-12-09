@@ -9,15 +9,15 @@ const args = process.argv.slice(2)
 
 if (args.includes('--help') || args.includes('-h')) {
   console.log(`
-decail — UI de terminal para agentes de código
+decail — terminal UI for coding agents
 
-uso:
-  node bin/deca.js [opciones]
+usage:
+  node bin/deca.js [options]
 
-opciones:
-  --theme=<nombre>   tema inicial (decail, nord, dracula, gruvbox, light)
-  --256              fuerza paleta de 256 colores
-  -h, --help         esta ayuda
+options:
+  --theme=<name>     initial theme (decail, nord, dracula, gruvbox, light)
+  --256              force the 256-color palette
+  -h, --help         this help
 `)
   process.exit(0)
 }
@@ -33,7 +33,7 @@ app
   .start()
   .catch((err) => {
     app.destroy()
-    console.error('no se pudo iniciar decail:', err)
+    console.error('could not start decail:', err)
     process.exit(1)
   })
 

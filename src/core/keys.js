@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------------------
-// keys.js — parser de entrada: teclado (modo raw) + ratón (SGR)
+// keys.js — input parser: keyboard (raw mode) + mouse (SGR)
 // ---------------------------------------------------------------------------
 
-/** Nombres bonitos para teclas */
+/** Friendly names for keys */
 const KEY_ALIASES = {
   '\t': 'tab',
   '\x7f': 'backspace',
@@ -12,7 +12,7 @@ const KEY_ALIASES = {
   '\x00': 'ctrl+space',
 }
 
-/** Códigos que llegan en formato CSI-u (protocolo de teclado mejorado) */
+/** Codes that arrive in CSI-u format (enhanced keyboard protocol) */
 const CP_KEY_NAMES = {
   9: 'tab',
   13: 'enter',
@@ -33,7 +33,7 @@ const CSI_KEY_NAMES = {
   Z: 'shift+tab',
 }
 
-/** Convierte el modificador numérico de xterm (1+flags) en flags */
+/** Converts the xterm numeric modifier (1+flags) into flags */
 function modFromNumber(n) {
   const v = Math.max(0, (n || 1) - 1)
   return {
@@ -45,8 +45,8 @@ function modFromNumber(n) {
 }
 
 /**
- * Interpreta un fragmento ANSI y devuelve {events, rest}
- * @param {string} data texto pendiente
+ * Interprets an ANSI fragment and returns {events, rest}
+ * @param {string} data pending text
  * @returns {{events: Array, rest: string}}
  */
 export function parseKeys(data) {
@@ -57,9 +57,9 @@ export function parseKeys(data) {
   while (i < s.length) {
     const ch = s[i]
 
-    // --- secuencias de escape -------------------------------------------
+    // --- escape sequences -------------------------------------------
     if (ch === '\x1b') {
-      // Bracketed paste: \x1b[200~ ... \x1b[201~  (antes de mirar CSI)
+      // Bracketed paste: \x1b[200~ ... \x1b[201~  (checked before CSI)
       if (s.startsWith('\x1b[200~', i)) {
         const end = s.indexOf('\x1b[201~', i)
         if (end === -1) break
@@ -67,7 +67,7 @@ export function parseKeys(data) {
         i = end + 6
         continue
       }
-      // ESC + [ ... secuencia CSI (ratón, teclas especiales)
+      // ESC + [ ... CSI sequence (mouse, special keys)
       if (s[i + 1] === '[') {
         const m = /^\x1b\[([\x3c-\x3f]?)([0-9;:?]*)([A-Za-z~^])/.exec(s.slice(i))
         if (m) {
@@ -77,13 +77,13 @@ export function parseKeys(data) {
           i += full.length
           continue
         }
-        // secuencia incompleta: esperar más datos
+        // incomplete sequence: wait for more data
         if (/^\x1b\[[\x3c-\x3f0-9;]*$/.test(s.slice(i))) break
-        // secuencia CSI basura, saltar
+        // junk CSI sequence, skip it
         i += 2
         continue
       }
-      // ESC + O + letra (SS3, teclas de función / keypad)
+      // ESC + O + letter (SS3, function / keypad keys)
       if (s[i + 1] === 'O') {
         const letter = s[i + 2]
         if (letter) {
@@ -94,7 +94,7 @@ export function parseKeys(data) {
         }
         break
       }
-      // ESC + ] ... OSC (título de ventana, clipboard) -> consumir hasta BEL o ST
+      // ESC + ] ... OSC (window title, clipboard) -> consume up to BEL or ST
       if (s[i + 1] === ']') {
         const end = s.indexOf('\x07', i)
         const st = s.indexOf('\x1b\\', i)
@@ -103,7 +103,7 @@ export function parseKeys(data) {
         i = stop + (s[stop] === '\x07' ? 1 : 2)
         continue
       }
-      // Bracketed paste (por si llega en otra forma)
+      // Bracketed paste (in case it arrives in another shape)
       if (s[i + 1] === '\x1b' && s[i + 2] === '[' && s.slice(i + 3, i + 7) === '200~') {
         const end = s.indexOf('\x1b[201~', i)
         if (end === -1) break
@@ -111,7 +111,7 @@ export function parseKeys(data) {
         i = end + 6
         continue
       }
-      // Alt + carácter
+      // Alt + character
       if (s[i + 1]) {
         const base = s[i + 1]
         if (base === '\r' || base === '\n') {
@@ -127,8 +127,7 @@ export function parseKeys(data) {
       continue
     }
 
-    // --- paste activado bandera (200~/201~) sin ESC inicial raro ---------
-    // --- Enter: \r = enter · \n = ctrl+j (nueva línea) -------------------
+    // --- Enter: \r = enter · \n = ctrl+j (line feed) -------------------
     if (ch === '\r') {
       events.push({ type: 'key', name: 'enter', raw: ch })
       i += 1
@@ -140,7 +139,7 @@ export function parseKeys(data) {
       continue
     }
 
-    // --- teclas de control que NO llevan modificador falso ----------------
+    // --- control keys that do NOT carry a fake modifier ----------------
     if (ch === '\t') {
       events.push({ type: 'key', name: 'tab', raw: ch })
       i += 1
@@ -157,7 +156,7 @@ export function parseKeys(data) {
       continue
     }
 
-    // --- ctrl + algo -----------------------------------------------------
+    // --- ctrl + something ----------------------------------------------
     if (ch === '\x03') {
       events.push({ type: 'key', name: 'c', ctrl: true, raw: ch })
       i += 1
@@ -179,14 +178,14 @@ export function parseKeys(data) {
       continue
     }
 
-    // --- carácter normal ----------------------------------------------
+    // --- regular character ---------------------------------------------
     if (ch < ' ') {
       events.push({ type: 'key', name: String.fromCharCode(ch.charCodeAt(0) + 96), ctrl: true, raw: ch })
       i += 1
       continue
     }
 
-    // agrupar run de caracteres imprimibles para no spamear eventos
+    // group runs of printable characters to avoid event spam
     let j = i
     while (j < s.length && s[j] >= ' ' && s[j] !== '\x1b') j++
     const run = s.slice(i, j)
@@ -198,14 +197,14 @@ export function parseKeys(data) {
 }
 
 function interpretCSI(prefix, params, final) {
-  // --- ratón SGR: \x1b[<b;x;yM|m -------------------------------------
+  // --- SGR mouse: \x1b[<b;x;yM|m ---------------------------------------
   if (prefix === '<') {
     const [b, x, y] = params.split(';').map((n) => parseInt(n, 10))
     if (Number.isNaN(b) || Number.isNaN(x) || Number.isNaN(y)) return null
     const isMotion = (b & 32) !== 0
     const isWheel = (b & 64) !== 0
-    // qué botón: se quitan los modificadores (shift 4, alt 8, ctrl 16) y la rueda (64),
-    // pero se conserva el bit de movimiento (32) para saber que es un arrastre
+    // which button: modifiers (shift 4, alt 8, ctrl 16) and the wheel (64) are
+    // stripped, but the motion bit (32) is kept to know it is a drag
     const buttonBits = b & ~(4 | 8 | 16 | 64)
     let button
     if (isWheel) {
@@ -213,8 +212,11 @@ function interpretCSI(prefix, params, final) {
     } else {
       button = ['left', 'middle', 'right', 'none'][buttonBits & 3] ?? `btn${buttonBits}`
     }
-    // SGR: 'M' = pulsado, 'm' = soltado; el bit 32 indica que es movimiento
-    const action = isMotion ? (buttonBits === 0 ? 'move' : 'drag') : final === 'm' ? 'up' : 'down'
+    // SGR: 'M' = pressed, 'm' = released; bit 32 means motion.
+    // With no button pressed (bits & 3 === 3) motion is 'move' (hover), with
+    // a button it is 'drag'.
+    const hasButton = (buttonBits & 3) !== 3
+    const action = isMotion ? (hasButton ? 'drag' : 'move') : final === 'm' ? 'up' : 'down'
     return {
       type: 'mouse',
       button,
@@ -227,14 +229,14 @@ function interpretCSI(prefix, params, final) {
     }
   }
 
-  // --- teclas normales con modificadores ------------------------------
-  // kitty puede mandar "codigo:codigoConShift;modificadores" -> nos quedamos
-  // con el código base y con el modificador de verdad
+  // --- regular keys with modifiers -------------------------------------
+  // kitty may send "code:shiftedCode;modifiers" -> we keep the base code
+  // and the real modifier
   const partes = params.split(';')
   const main = parseInt(partes[0].split(':')[0], 10)
   const mod = partes[1] !== undefined ? modFromNumber(parseInt(partes[1], 10)) : { shift: false, alt: false, ctrl: false, meta: false }
 
-  // Teclas tipo \x1b[1;5C (mod + flecha) o \x1b[5~ (pag)
+  // Keys like \x1b[1;5C (mod + arrow) or \x1b[5~ (page)
   let name = null
   if (final === '~') {
     const tildeKeys = {
@@ -247,9 +249,9 @@ function interpretCSI(prefix, params, final) {
     name = CSI_KEY_NAMES[final]
   }
 
-  // --- CSI-u: CSI <codepoint> ; <modificadores> u ------------------------
-  // Lo envían kitty/ghostty/wezterm/foot (protocolo >1u) y xterm con
-  // modifyOtherKeys. Es la única forma de saber si se pulsó ⇧⏎ o ⏎.
+  // --- CSI-u: CSI <codepoint> ; <modifiers> u ----------------------------
+  // Sent by kitty/ghostty/wezterm/foot (protocol >1u) and xterm with
+  // modifyOtherKeys. It is the only way to know ⇧⏎ was pressed instead of ⏎.
   if (final === 'u') {
     const name = CP_KEY_NAMES[main] || (main >= 33 ? String.fromCodePoint(main) : null)
     if (!name) return { type: 'unknown', raw: params + final }
@@ -260,7 +262,7 @@ function interpretCSI(prefix, params, final) {
   return { type: 'key', name, ...mod, raw: params + final }
 }
 
-/** ¿Es un evento de texto imprimible? */
+/** Is it a printable text event? */
 export function isText(ev) {
   return ev.type === 'key' && ev.name === 'text'
 }

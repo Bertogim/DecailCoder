@@ -1,17 +1,17 @@
 // ---------------------------------------------------------------------------
-// text.js — recorte, truncado y wrapping de texto para la terminal
+// text.js — clipping, truncation and text wrapping for the terminal
 // ---------------------------------------------------------------------------
 
 import { strWidth, charWidth } from './wcwidth.js'
 
 export { strWidth, charWidth }
 
-/** Elimina secuencias ANSI de una cadena */
+/** Removes ANSI sequences from a string */
 export function stripAnsi(str) {
   return str.replace(/\x1b\[[0-9;?]*[a-zA-Z]/g, '')
 }
 
-/** Parte una cadena en trozos de ancho exacto o menor, sin romper grafemas */
+/** Splits a string into chunks of exact width or less, without breaking graphemes */
 export function sliceByWidth(str, maxWidth) {
   const out = []
   let w = 0
@@ -24,13 +24,13 @@ export function sliceByWidth(str, maxWidth) {
   return out.join('')
 }
 
-/** Ancho de una cadena sobre el máximo pedido */
+/** Width of a string against the requested maximum */
 export function clampWidth(str, maxWidth) {
   return sliceByWidth(str, maxWidth)
 }
 
 /**
- * Trunca una cadena a maxWidth, añadiendo '…' si sobra.
+ * Truncates a string to maxWidth, appending '…' when there is extra text.
  */
 export function truncate(str, maxWidth, ellipsis = '…') {
   if (maxWidth <= 0) return ''
@@ -40,8 +40,8 @@ export function truncate(str, maxWidth, ellipsis = '…') {
 }
 
 /**
- * Parte una línea respetando palabras (word wrap).
- * Devuelve un array de líneas visibles.
+ * Splits a line respecting words (word wrap).
+ * Returns an array of visible lines.
  */
 export function wrapWords(str, maxWidth) {
   if (maxWidth <= 0) return ['']
@@ -50,7 +50,7 @@ export function wrapWords(str, maxWidth) {
   const lines = []
   let line = ''
   for (const word of words) {
-    // Palabra más larga que la línea: partirla a lo bruto
+    // Word longer than the line: split it the hard way
     if (strWidth(word) > maxWidth) {
       if (line) {
         lines.push(line)
@@ -77,8 +77,8 @@ export function wrapWords(str, maxWidth) {
 }
 
 /**
- * Divide texto en líneas: respeta \n y wrapping de palabras.
- * `indentWidth` descuenta espacio del ancho útil.
+ * Splits text into lines: respects \n and word wrapping.
+ * `indentWidth` subtracts space from the usable width.
  */
 export function wrapText(str, maxWidth) {
   const result = []
@@ -92,27 +92,27 @@ export function wrapText(str, maxWidth) {
   return result
 }
 
-/** Repite una cadena n veces */
+/** Repeats a string n times */
 export function repeat(ch, n) {
   if (n <= 0) return ''
   return ch.repeat(n)
 }
 
-/** Rellena con espacios hasta llegar al ancho indicado (derecha) */
+/** Pads with spaces up to the given width (right) */
 export function padRight(str, width) {
   const w = strWidth(str)
   if (w >= width) return str
   return str + ' '.repeat(width - w)
 }
 
-/** Rellena con espacios hasta llegar al ancho indicado (izquierda) */
+/** Pads with spaces up to the given width (left) */
 export function padLeft(str, width) {
   const w = strWidth(str)
   if (w >= width) return str
   return ' '.repeat(width - w) + str
 }
 
-/** Centra una cadena en un ancho dado */
+/** Centers a string inside a given width */
 export function center(str, width) {
   const w = strWidth(str)
   if (w >= width) return str

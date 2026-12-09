@@ -1,4 +1,4 @@
-// Tema Gruvbox — cálido, alto contraste
+// Gruvbox theme — warm, high contrast
 import base from './decail.js'
 
 export default {

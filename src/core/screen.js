@@ -1,8 +1,8 @@
 // ---------------------------------------------------------------------------
-// screen.js — motor de render: buffer de celdas + diff contra el frame anterior
+// screen.js — render engine: cell buffer + diff against the previous frame
 //
-// Todo lo que se ve pasa por aquí. Los componentes "dibujan" sobre este buffer
-// (carácter + estilo por celda) y flush() escribe solo las diferencias.
+// Everything visible goes through here. Components "draw" onto this buffer
+// (character + style per cell) and flush() writes only the differences.
 // ---------------------------------------------------------------------------
 
 import { styleToSgr, RESET, moveTo, BOX } from './ansi.js'
@@ -40,20 +40,20 @@ function keyToSgr(key, use256) {
 
 export class Screen {
   /**
-   * @param {NodeJS.WriteStream} out salida (normalmente process.stdout)
+   * @param {NodeJS.WriteStream} out output (usually process.stdout)
    */
   constructor(out, opts = {}) {
     this.out = out
     this.use256 = opts.use256 ?? false
     this.width = 0
     this.height = 0
-    this.cells = []   // fila -> array de {ch, key}
-    this.prev = null  // fila -> string generado la vez anterior
+    this.cells = []   // row -> array of {ch, key}
+    this.prev = null  // row -> string generated last time
     this.frames = 0
     this.pending = []
   }
 
-  /** Inicia un frame nuevo. Crea/redimensiona el buffer si hace falta. */
+  /** Starts a new frame. Creates/resizes the buffer when needed. */
   begin(width, height) {
     this.width = Math.max(0, width)
     this.height = Math.max(0, height)
@@ -62,7 +62,7 @@ export class Screen {
     if (!this.cells.length || this.cells.length !== h || this.cells[0].length !== w) {
       this.cells = new Array(h)
       for (let y = 0; y < h; y++) this.cells[y] = new Array(w)
-      this.prev = null // fuerza re-render completo
+      this.prev = null // forces a full re-render
     }
     for (let y = 0; y < h; y++) {
       const row = this.cells[y]
@@ -71,7 +71,7 @@ export class Screen {
     this.pending = []
   }
 
-  /** Escribe un carácter con estilo en una celda. Devuelve ancho consumido. */
+  /** Writes a styled character into a cell. Returns the consumed width. */
   put(x, y, ch, style) {
     if (y < 0 || y >= this.height || x < 0 || x >= this.width) return 0
     const cw = charWidth(ch.codePointAt(0))
@@ -84,7 +84,7 @@ export class Screen {
     return cw
   }
 
-  /** Rellena un rectángulo con espacios del estilo dado (fondo incluido) */
+  /** Fills a rectangle with spaces of the given style (background included) */
   fill(x, y, w, h, style) {
     const key = keyOf(style)
     for (let row = y; row < y + h; row++) {
@@ -96,20 +96,20 @@ export class Screen {
     }
   }
 
-  /** Rellena TODA la pantalla con el estilo base (fondo global) */
+  /** Fills the WHOLE screen with the base style (global background) */
   clear(style) {
     this.fill(0, 0, this.width, this.height, style)
   }
 
   /**
-   * Escribe una cadena haciendo clip al ancho indicado.
+   * Writes a string clipped to the given width.
    * @param {number} x
    * @param {number} y
-   * @param {string} str texto sin ANSI
+   * @param {string} str text without ANSI
    * @param {object} style
-   * @param {number} [maxWidth] por defecto hasta el final de la línea
-   * @param {string} [ellipsis] si se trunca
-   * @returns {number} columnas escritas
+   * @param {number} [maxWidth] defaults to the end of the line
+   * @param {string} [ellipsis] when truncating
+   * @returns {number} columns written
    */
   text(x, y, str, style, maxWidth = this.width - x, ellipsis = '') {
     if (y < 0 || y >= this.height) return 0
@@ -131,7 +131,7 @@ export class Screen {
   }
 
   /**
-   * Escribe una lista de segmentos con estilo distinto.
+   * Writes a list of differently styled segments.
    * @param {Array<[string, object]>} segments
    */
   segments(x, y, segments, maxWidth) {
@@ -143,7 +143,7 @@ export class Screen {
     return col - x
   }
 
-  /** Dibuja un recuadro (borde) alrededor de un área */
+  /** Draws a border box around an area */
   border(x, y, w, h, style, kind = 'rounded') {
     if (w < 2 || h < 2) return
     const b = BOX[kind]
@@ -155,7 +155,7 @@ export class Screen {
     this.text(x, y + h - 1, b.bl + b.h.repeat(w - 2) + b.br, style, w)
   }
 
-  /** Convierte el buffer a líneas de texto plano (útil para tests) */
+  /** Converts the buffer to plain text lines (useful for tests) */
   toPlain() {
     const rows = []
     for (let y = 0; y < this.height; y++) {
@@ -169,7 +169,7 @@ export class Screen {
     return rows
   }
 
-  /** Calcula las líneas a emitir y las guarda */
+  /** Computes the lines to emit and stores them */
   render() {
     this.frames++
     const lines = []
@@ -184,7 +184,7 @@ export class Screen {
         const cell = this.cells[y][x]
         const key = cell ? cell.key : ''
         const ch = cell ? cell.ch || ' ' : ' '
-        if (cell && cell.ch === '') continue // celda de continuación
+        if (cell && cell.ch === '') continue // continuation cell
         if (key !== curKey) {
           flush()
           curKey = key
@@ -200,7 +200,7 @@ export class Screen {
     return lines
   }
 
-  /** Emite solo las diferencias respecto al frame anterior */
+  /** Emits only the differences against the previous frame */
   flush() {
     this.render()
     const out = []

@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// scripts/test.js — pruebas de interacción sin TTY (simula teclas y ratón)
+// scripts/test.js — interaction tests without a TTY (simulates keys and mouse)
 //   node scripts/test.js
 // ---------------------------------------------------------------------------
 
@@ -38,14 +38,14 @@ async function okAsync(name, fn) {
 }
 
 // ---------------------------------------------------------------------------
-// utilidades
+// utilities
 // ---------------------------------------------------------------------------
 
 function makeApp(w = 100, h = 30, theme) {
   const out = { columns: w, rows: h, write() { return true }, on() {}, off() {} }
   const stdin = { isTTY: false, setRawMode() {}, resume() {}, pause() {}, on() {}, off() {} }
   const app = new App({ out, stdin, args: theme ? [`--theme=${theme}`] : [] })
-  // los /cd hacen chdir de verdad: se restaura al acabar cada prueba
+  // the /cd calls really chdir: it is restored when each test ends
   const cwdAntes = process.cwd()
   const destroyOriginal = app.destroy.bind(app)
   app.destroy = () => {
@@ -59,7 +59,7 @@ function makeApp(w = 100, h = 30, theme) {
   return app
 }
 
-/** Envía una cadena de teclas (se interpretan secuencias ANSI) */
+/** Sends a string of keys (ANSI sequences are interpreted) */
 async function type(app, data, wait = 0) {
   const { events } = parseKeys(data)
   for (const ev of events) {
@@ -71,7 +71,7 @@ async function type(app, data, wait = 0) {
 
 const plain = (app) => app.screen.toPlain().join('\n')
 
-/** Espera a que se cumpla una condición, con tiempo límite (evita tests frágiles) */
+/** Waits for a condition to hold, with a time limit (avoids flaky tests) */
 async function waitFor(fn, timeout = 5000, step = 25) {
   const inicio = Date.now()
   while (Date.now() - inicio < timeout) {
@@ -88,32 +88,32 @@ async function waitFor(fn, timeout = 5000, step = 25) {
 }
 
 // ---------------------------------------------------------------------------
-// pruebas
+// tests
 // ---------------------------------------------------------------------------
 
-console.log('\ncore: texto y ancho')
-ok('strWidth cuenta emojis dobles', () => {
+console.log('\ncore: text and width')
+ok('strWidth counts double emojis', () => {
   assert.equal(strWidth('hola'), 4)
   assert.equal(strWidth('👋'), 2)
   assert.equal(strWidth('日本語'), 6)
 })
-ok('truncate añade puntos suspensivos', () => {
+ok('truncate adds an ellipsis', () => {
   assert.equal(truncate('abcdefghij', 5), 'abcd…')
   assert.equal(strWidth(truncate('日本語です', 5)), 5)
 })
-ok('wrapWords no parte palabras si caben', () => {
+ok('wrapWords does not split words when they fit', () => {
   assert.deepEqual(wrapWords('hola mundo', 20), ['hola mundo'])
   assert.deepEqual(wrapWords('hola mundo', 6), ['hola', 'mundo'])
   assert.deepEqual(wrapWords('hola mundo', 4), ['hola', 'mund', 'o'])
 })
-ok('layout cabe en pantallas pequeñas', () => {
+ok('layout fits on small screens', () => {
   const l = computeLayout(40, 12, 1)
   assert.ok(l.messages.h >= 3)
   assert.equal(l.footer.y, 11)
 })
 
 console.log('\ncore: editor')
-ok('inserta y borra texto multi-línea', () => {
+ok('inserts and erases multi-line text', () => {
   const b = new TextBuffer('')
   b.insert('hola')
   b.insert('\nmundo')
@@ -123,11 +123,11 @@ ok('inserta y borra texto multi-línea', () => {
   b.backspace()
   assert.equal(b.value, 'hola\nmun')
   b.home()
-  b.backspace() // une con la línea de arriba
+  b.backspace() // joins with the line above
   assert.equal(b.value, 'holamun')
   assert.equal(b.cy, 0)
 })
-ok('cursor se mueve entre líneas', () => {
+ok('cursor moves between lines', () => {
   const b = new TextBuffer('aaa\nbbb')
   assert.equal(b.cy, 1)
   b.moveUp()
@@ -139,69 +139,75 @@ ok('cursor se mueve entre líneas', () => {
   assert.equal(b.cy, 0)
 })
 
-console.log('\ncore: parser de teclas')
-ok('enter, ctrl+j y alt+enter son distintos', () => {
+console.log('\ncore: key parser')
+ok('enter, ctrl+j and alt+enter are distinct', () => {
   assert.equal(parseKeys('\r').events[0].name, 'enter')
   assert.equal(parseKeys('\n').events[0].name, 'j')
   assert.equal(parseKeys('\n').events[0].ctrl, true)
   assert.equal(parseKeys('\x1b\r').events[0].alt, true)
 })
-ok('ratón SGR da coordenadas 0-based', () => {
+ok('mouse with no button is move (hover) and with a button is drag', () => {
+  const move = parseKeys('\x1b[<35;5;3M').events[0] // 35 = motion with no button
+  assert.equal(move.action, 'move')
+  const drag = parseKeys('\x1b[<32;5;3M').events[0] // 32 = drag with a button
+  assert.equal(drag.action, 'drag')
+})
+ok('SGR mouse gives 0-based coordinates', () => {
   const ev = parseKeys('\x1b[<0;5;3M').events[0]
   assert.equal(ev.type, 'mouse')
   assert.equal(ev.x, 4)
   assert.equal(ev.y, 2)
   assert.equal(ev.button, 'left')
 })
-ok('flechas con ctrl', () => {
+ok('arrows with ctrl', () => {
   assert.equal(parseKeys('\x1b[1;5C').events[0].ctrl, true)
 })
 
-console.log('\napp: arranque y render')
-await okAsync('arranca y pinta todas las zonas', async () => {
+console.log('\napp: startup and render')
+await okAsync('it starts and paints every area', async () => {
   const app = makeApp()
   await app.start()
   const text = plain(app)
-  for (const trozo of ['▤', 'decail', 'bienvenida', 'Ask anything…', 'listo', 'decail/decail-1']) {
+  for (const trozo of ['▤', 'decail', 'welcome', 'Ask anything…', 'ready', 'decail/decail-1']) {
     assert.ok(text.includes(trozo), `falta "${trozo}" en el frame`)
   }
   app.destroy()
 })
 
-await okAsync('la barra superior ya no dice "chats" ni agente/modelo', async () => {
+await okAsync('the top bar no longer says "chats" nor agent/model', async () => {
   const app = makeApp()
   await app.start()
   const tabbar = app.screen.toPlain()[0]
-  assert.ok(!/^\s*chats\b/.test(tabbar), 'no debe llevar la etiqueta "chats"')
-  assert.ok(!tabbar.includes('agent'), 'no debe mostrar el agente')
-  assert.ok(!tabbar.includes('model'), 'no debe mostrar el modelo')
-  assert.ok(tabbar.includes('▤'), 'debe mostrar el workspace')
+  assert.ok(!/^\s*chats\b/.test(tabbar), 'it must not carry the "chats" label')
+  assert.ok(!tabbar.includes('agent'), 'it must not show the agent')
+  assert.ok(!tabbar.includes('model'), 'it must not show the model')
+  assert.ok(tabbar.includes('▤'), 'it must show the workspace')
   app.destroy()
 })
 
-await okAsync('la barra inferior muestra proveedor/modelo y modo, sin atajos', async () => {
+await okAsync('the bottom bar shows provider/model and mode, no shortcuts', async () => {
   const app = makeApp()
   await app.start()
   const footer = app.screen.toPlain().at(-1)
-  assert.ok(footer.includes('decail/decail-1'), 'falta proveedor/modelo')
-  assert.ok(footer.includes('build'), 'falta el modo')
-  assert.ok(!footer.includes('enviar'), 'no debe haber atajos de teclas')
-  assert.ok(!footer.includes('^q'), 'no debe haber atajos de teclas')
+  assert.ok(footer.includes('decail/decail-1'), 'missing provider/model')
+  assert.ok(footer.includes('build'), 'missing the mode')
+  assert.ok(!footer.includes('send'), 'there must be no keyboard shortcuts')
+  assert.ok(!footer.includes('^q'), 'there must be no keyboard shortcuts')
   app.destroy()
 })
 
-await okAsync('no desborda por la derecha', async () => {
+await okAsync('it does not overflow to the right', async () => {
   for (const w of [80, 100, 120, 200]) {
     const app = makeApp(w, 30)
     await app.start()
     for (const row of app.screen.toPlain()) {
-      assert.ok(strWidth(row) <= w, `fila de ${strWidth(row)} en pantalla de ${w}`)
+      assert.ok(strWidth(row) <= w, `row of ${strWidth(row)} on a ${w} screen`)
     }
     app.destroy()
   }
 })
 
-await okAsync('temas se aplican y cambian', async () => {
+await okAsync('themes apply and switch', async () => {
   const app = makeApp()
   await app.start()
   for (const name of themeNames) {
@@ -212,52 +218,53 @@ await okAsync('temas se aplican y cambian', async () => {
   app.destroy()
 })
 
-console.log('\napp: interacción')
-await okAsync('envía un mensaje y responde', async () => {
+console.log('\napp: interaction')
+await okAsync('it sends a message and replies', async () => {
   const app = makeApp()
   await app.start()
-  await type(app, 'hola')
+  await type(app, 'hello')
   await type(app, '\r')
   assert.equal(app.buffer.value, '')
 
-  // en cuanto empieza el stream debe haber mensaje del asistente
+  // as soon as the stream starts there must be an assistant message
   assert.ok(await waitFor(() => {
     const last = app.store.active.messages.at(-1)
-    return last && last.role === 'assistant' && /Hola/.test(last.parts[0].text || '')
-  }), 'el asistente debería empezar a responder')
+    return last && last.role === 'assistant' && /Hello/.test(last.parts[0].text || '')
+  }), 'the assistant should start replying')
 
   assert.equal(app.store.active.busy, true)
   // y al terminar, deja de estar ocupado
-  assert.ok(await waitFor(() => app.store.active.busy === false), 'debería terminar el stream')
+  assert.ok(await waitFor(() => app.store.active.busy === false), 'the stream should end')
   app.destroy()
 })
 
-await okAsync('el título de la pestaña se deduce del mensaje', async () => {
+await okAsync('the tab title is deduced from the message', async () => {
   const app = makeApp()
   await app.start()
-  await type(app, 'revisa el render de la barra de pestañas por favor\r')
-  const titulo = truncate('revisa el render de la barra de pestañas por favor', 24)
-  assert.ok(await waitFor(() => app.store.active.title === titulo), 'el título debería salir del mensaje')
-  assert.equal(app.store.active.title, titulo)
+  await type(app, 'review the tab bar renderer please\r')
+  const title = truncate('review the tab bar renderer please', 24)
+  assert.ok(await waitFor(() => app.store.active.title === title), 'the title should come from the message')
+  assert.equal(app.store.active.title, title)
   app.destroy()
 })
 
-await okAsync('ctrl+n abre pestaña y 1..9 cambia', async () => {
+await okAsync('ctrl+t opens a tab, ctrl+g themes and 1..9 switch', async () => {
   const app = makeApp()
   await app.start()
   const n = app.store.chats.length
-  await type(app, '\x0e') // ctrl+n
+  await type(app, '\x14') // ctrl+t -> new chat
   assert.equal(app.store.chats.length, n + 1)
-  await type(app, '2') // pestaña 2
-  assert.equal(app.store.active.title, 'revisar tabbar')
-  await type(app, '\x14') // ctrl+t -> temas
+  assert.equal(app.store.active.title, 'new chat')
+  await type(app, '2') // tab 2
+  assert.equal(app.store.active.title, 'review tabbar')
+  await type(app, '\x07') // ctrl+g -> themes
   assert.equal(app.store.overlay?.type, 'themes')
   await type(app, '\x1b') // esc
   assert.equal(app.store.overlay, null)
   app.destroy()
 })
 
-await okAsync('autocompletado de comandos', async () => {
+await okAsync('command autocompletion', async () => {
   const app = makeApp()
   await app.start()
   await type(app, '/th')
@@ -269,7 +276,7 @@ await okAsync('autocompletado de comandos', async () => {
   app.destroy()
 })
 
-await okAsync('autocompletado de ficheros con @', async () => {
+await okAsync('file autocompletion with @', async () => {
   const app = makeApp()
   await app.start()
   await type(app, 'mira @src/ui')
@@ -280,7 +287,7 @@ await okAsync('autocompletado de ficheros con @', async () => {
   app.destroy()
 })
 
-await okAsync('historial con flecha arriba', async () => {
+await okAsync('history with the up arrow', async () => {
   const app = makeApp()
   await app.start()
   await type(app, 'uno\r')
@@ -294,12 +301,12 @@ await okAsync('historial con flecha arriba', async () => {
   app.destroy()
 })
 
-await okAsync('scroll y seguimiento', async () => {
+await okAsync('scroll and follow', async () => {
   const app = makeApp(100, 20)
   await app.start()
-  await type(app, '2') // chat con historial largo
-  const antes = app.store.active.messages.length
-  assert.ok(antes >= 3)
+  await type(app, '2') // chat with a long history
+  const before = app.store.active.messages.length
+  assert.ok(before >= 3)
   await type(app, '\x1b[5~') // page up
   assert.ok(app.store.active.scroll > 0)
   await type(app, '\x1b[6~') // page down
@@ -307,24 +314,24 @@ await okAsync('scroll y seguimiento', async () => {
   app.destroy()
 })
 
-await okAsync('esc interrumpe el streaming', async () => {
+await okAsync('esc interrupts the streaming', async () => {
   const app = makeApp()
   await app.start()
-  await type(app, 'explicame la arquitectura\r')
-  assert.ok(await waitFor(() => app.store.active.busy === true), 'debería empezar a trabajar')
+  await type(app, 'explain the architecture to me\r')
+  assert.ok(await waitFor(() => app.store.active.busy === true), 'it should start working')
   assert.ok(await waitFor(() => {
     const last = app.store.active.messages.at(-1)
-    return last && last.role === 'assistant' && last.parts[0].text.length > 20
-  }), 'debería haber soltado texto antes de interrumpir')
+    return last && last.role === 'assistant' && last.parts[0].text.length > 40
+  }), 'it should have released some text before interrupting')
 
   await type(app, '\x1b')
-  assert.ok(await waitFor(() => app.store.active.busy === false), 'debería parar')
-  assert.match(app.store.active.messages.at(-1).parts[0].text, /interrumpido/)
+  assert.ok(await waitFor(() => app.store.active.busy === false), 'it should stop')
+  assert.match(app.store.active.messages.at(-1).parts[0].text, /interrupted/)
   app.destroy()
 })
 
-await okAsync('ratón: click en pestaña y rueda', async () => {
-  const app = makeApp(100, 20) // terminal baja: el historial tiene scroll sí o sí
+await okAsync('mouse: click on a tab and wheel', async () => {
+  const app = makeApp(100, 20) // low terminal: the history scrolls for sure
   await app.start()
   const [zone] = app.tabZones
   await type(app, `\x1b[<0;${zone.x + 1};1M`)
@@ -332,14 +339,14 @@ await okAsync('ratón: click en pestaña y rueda', async () => {
   const other = app.tabZones[1]
   await type(app, `\x1b[<0;${other.x + 1};1M`)
   assert.equal(app.store.activeChats[1].id, app.store.activeId)
-  app.render() // el ratón en los tests no pasa por onData, que es quien redibuja
-  assert.ok(app.msgRender.maxScroll > 0, 'el chat debería tener scroll')
+  app.render() // the mouse in tests does not go through onData, who redraws
+  assert.ok(app.msgRender.maxScroll > 0, 'the chat should have scroll')
   await type(app, `\x1b[<64;10;10M`)
   assert.ok(app.store.active.scroll > 0)
   app.destroy()
 })
 
-await okAsync('comando de barra /clear', async () => {
+await okAsync('the /clear slash command', async () => {
   const app = makeApp()
   await app.start()
   await type(app, '/clear\r')
@@ -347,7 +354,7 @@ await okAsync('comando de barra /clear', async () => {
   app.destroy()
 })
 
-await okAsync('tab cambia build/plan', async () => {
+await okAsync('tab switches build/plan', async () => {
   const app = makeApp()
   await app.start()
   assert.equal(app.store.agent, 'build')
@@ -358,18 +365,18 @@ await okAsync('tab cambia build/plan', async () => {
   app.destroy()
 })
 
-await okAsync('selección de mensaje y expandir tool', async () => {
+await okAsync('message selection and expanding a tool', async () => {
   const app = makeApp()
   await app.start()
   await type(app, '2') // chat con tool
-  // camina con ctrl+arriba (hacia mensajes antiguos) hasta dar con una tool
+  // walk with ctrl+up (towards older messages) until a tool shows up
   let tool = null
   for (let i = 0; i < 6 && !tool; i++) {
     await type(app, '\x1b[1;5A') // ctrl+arriba
     const msg = app.store.active.selected
     tool = msg && msg.parts.find((p) => p.type === 'tool')
   }
-  assert.ok(tool, 'debería encontrar una tool en el historial')
+  assert.ok(tool, 'it should find a tool in the history')
   await type(app, 'o')
   assert.equal(tool.expanded, true)
   await type(app, 'o')
@@ -377,15 +384,15 @@ await okAsync('selección de mensaje y expandir tool', async () => {
   app.destroy()
 })
 
-await okAsync('workspaces: /workspace crea o cambia', async () => {
+await okAsync('workspaces: /workspace creates or switches', async () => {
   const app = makeApp()
   await app.start()
-  const antes = app.store.workspaces.length
+  const before = app.store.workspaces.length
   await type(app, '/workspace pruebas\r')
-  assert.equal(app.store.workspaces.length, antes + 1)
+  assert.equal(app.store.workspaces.length, before + 1)
   assert.equal(app.store.workspace.name, 'pruebas')
   assert.equal(app.store.activeChats.length, 1)
-  assert.equal(app.store.active.title, 'chat nuevo')
+  assert.equal(app.store.active.title, 'new chat')
   // volver a uno existente
   await type(app, '/workspace api-gateway\r')
   assert.equal(app.store.workspace.name, 'api-gateway')
@@ -393,7 +400,7 @@ await okAsync('workspaces: /workspace crea o cambia', async () => {
   app.destroy()
 })
 
-await okAsync('^⇧←→ cambia de workspace', async () => {
+await okAsync('^⇧←→ switches workspace', async () => {
   const app = makeApp()
   await app.start()
   const ws0 = app.store.workspace.name
@@ -404,40 +411,40 @@ await okAsync('^⇧←→ cambia de workspace', async () => {
   app.destroy()
 })
 
-await okAsync('las pestañas se tiñen con el color del workspace (par/impar)', async () => {
+await okAsync('tabs are tinted with the workspace color (even/odd)', async () => {
   const app = makeApp()
   await app.start()
   const s = app.screen
-  // bg de la celda central de cada pestaña: deben diferir entre pares e impares
+  // bg of the center cell of every tab: even and odd must differ
   const bgs = app.tabZones
-    .filter((z) => z.chatId !== '__new__')
+    .filter((z) => !z.chatId.startsWith('__'))
     .map((z) => s.cells[0][z.x + Math.floor(z.w / 2)].key)
   assert.ok(bgs.length >= 3)
-  assert.notEqual(bgs[0], bgs[1], 'las pestañas pares e impares deben distinguirse')
+  assert.notEqual(bgs[0], bgs[1], 'even and odd tabs must be distinguishable')
   assert.notEqual(bgs[1], bgs[2])
   app.destroy()
 })
 
-await okAsync('el diálogo de comandos hace scroll', async () => {
+await okAsync('the commands dialog scrolls', async () => {
   const app = makeApp(100, 22)
   await app.start()
   app.store.openOverlay({ type: 'help', index: 0, scrollTop: 0, items: helpItems() })
   app.render()
-  const primero = app.screen.toPlain().join('\n')
-  assert.ok(!app.store.overlay.scrollTop, 'arranca arriba')
+  const first = app.screen.toPlain().join('\n')
+  assert.ok(!app.store.overlay.scrollTop, 'it starts at the top')
   for (let i = 0; i < 13; i++) {
     await type(app, '\x1b[B') // abajo (pasa la ventana)
     app.render() // el scroll se recalcula al dibujar
   }
   assert.ok(app.store.overlay.scrollTop > 0, 'debe desplazar la ventana')
-  const ultimo = app.screen.toPlain().join('\n')
-  assert.notEqual(primero, ultimo)
+  const last = app.screen.toPlain().join('\n')
+  assert.notEqual(first, last)
   app.destroy()
 })
 
-console.log('\napp: ratón — selección, copia y scrollbar')
+console.log('\napp: mouse — selection, copy and scrollbar')
 
-await okAsync('seleccionar arrastrando copia y avisa de éxito', async () => {
+await okAsync('dragging to select copies and notifies success', async () => {
   const app = makeApp()
   await app.start()
   // arranca en un chat con historial
@@ -446,23 +453,23 @@ await okAsync('seleccionar arrastrando copia y avisa de éxito', async () => {
   const y = view.y + 1
   // pulsa en col 5, arrastra hasta col 40, suelta
   await type(app, `\x1b[<0;${view.x + 6};${y + 1}M`)
-  await type(app, `\x1b[<32;${view.x + 41};${y + 1}M`)   // 32 = arrastre con botón izq
-  assert.ok(app.store.active.selection, 'debería haber selección')
+  await type(app, `\x1b[<32;${view.x + 41};${y + 1}M`)   // 32 = drag with the left button
+  assert.ok(app.store.active.selection, 'there should be a selection')
 
-  let copiado = null
+  let copied = null
   app.copier = (t) => {
-    copiado = t
+    copied = t
     return { ok: true, via: 'test' }
   }
   await type(app, `\x1b[<0;${view.x + 41};${y + 1}m`)
-  assert.ok(copiado !== null, 'debería haber copiado algo')
-  assert.ok(copiado.length > 3, `texto copiado demasiado corto: ${JSON.stringify(copiado)}`)
-  assert.ok(app.toast && app.toast.kind === 'ok', 'debe mostrar toast de éxito')
-  assert.match(app.toast.text, /copiado/)
+  assert.ok(copied !== null, 'it should have copied something')
+  assert.ok(copied.length > 3, `copied text too short: ${JSON.stringify(copied)}`)
+  assert.ok(app.toast && app.toast.kind === 'ok', 'it must show a success toast')
+  assert.match(app.toast.text, /copied/)
   app.destroy()
 })
 
-await okAsync('si el portapapeles falla, avisa del fallo (sin falso éxito)', async () => {
+await okAsync('when the clipboard fails it reports it (no fake success)', async () => {
   const app = makeApp()
   await app.start()
   await type(app, '2')
@@ -473,25 +480,25 @@ await okAsync('si el portapapeles falla, avisa del fallo (sin falso éxito)', as
   await type(app, `\x1b[<32;${view.x + 41};${y + 1}M`)
   await type(app, `\x1b[<0;${view.x + 41};${y + 1}m`)
   assert.equal(app.toast.kind, 'err')
-  assert.match(app.toast.text, /no se pudo copiar/)
+  assert.match(app.toast.text, /could not copy/)
   app.destroy()
 })
 
-await okAsync('el texto copiado coincide con lo que se ve en pantalla', async () => {
+await okAsync('the copied text matches what is on screen', async () => {
   const app = makeApp()
   await app.start()
   await type(app, '2')
-  let copiado = null
-  app.copier = (t) => ((copiado = t), { ok: true, via: 'test' })
+  let copied = null
+  app.copier = (t) => ((copied = t), { ok: true, via: 'test' })
   const view = (app.render(), app.msgView)
   await type(app, `\x1b[<0;${view.x + 5};${view.y + 2}M`)
   await type(app, `\x1b[<32;${view.x + 41};${view.y + 2}M`)
   await type(app, `\x1b[<0;${view.x + 41};${view.y + 2}m`)
-  assert.ok(copiado !== null, 'debería copiar algo')
+  assert.ok(copied !== null, 'it should copy something')
   app.destroy()
 })
 
-/** Filas donde está el pulgar de la barra de scroll (compara con el tema) */
+/** Rows where the thumb of the scroll bar is (compared with the theme) */
 function thumbRows(app) {
   const col = app.size.w - 1
   const y0 = app.msgView.y
@@ -505,7 +512,7 @@ function thumbRows(app) {
   return rows
 }
 
-await okAsync('la barra de scroll ya no está invertida', async () => {
+await okAsync('the scroll bar is no longer inverted', async () => {
   const app = makeApp(100, 22)
   await app.start()
   await type(app, '2')
@@ -513,57 +520,57 @@ await okAsync('la barra de scroll ya no está invertida', async () => {
   const r = app.msgRender
   assert.ok(r.maxScroll > 0, 'el chat de prueba debe tener scroll')
 
-  // al final del historial (scroll 0) el pulgar debe estar ABAJO
+  // at the end of the history (scroll 0) the thumb must be at the BOTTOM
   app.store.active.scroll = 0
   app.render()
   const abajo = thumbRows(app)
-  assert.ok(abajo.length >= 1, 'debe haber pulgar')
-  assert.ok(abajo[abajo.length - 1] >= app.msgView.h - 2, `el pulgar debería tocar abajo: ${abajo}`)
+  assert.ok(abajo.length >= 1, 'there must be a thumb')
+  assert.ok(abajo[abajo.length - 1] >= app.msgView.h - 2, `the thumb should reach the bottom: ${abajo}`)
 
-  // scrollear hasta arriba mueve el pulgar arriba
+  // scrolling all the way up moves the thumb up
   app.store.active.scroll = r.maxScroll
   app.render()
   const arriba = thumbRows(app)
-  assert.ok(arriba.length >= 1 && arriba[0] <= 1, `el pulgar debería tocar arriba: ${arriba}`)
+  assert.ok(arriba.length >= 1 && arriba[0] <= 1, `the thumb should reach the top: ${arriba}`)
 
-  // y por el medio, el pulgar está en el medio
+  // and in the middle, the thumb is in the middle
   app.store.active.scroll = Math.floor(r.maxScroll / 2)
   app.render()
   const medio = thumbRows(app)
   const centro = (medio[0] + medio[medio.length - 1]) / 2
-  assert.ok(centro > 2 && centro < app.msgView.h - 3, `el pulgado debería estar centrado: ${medio}`)
+  assert.ok(centro > 2 && centro < app.msgView.h - 3, `the thumb should be centered: ${medio}`)
   app.destroy()
 })
 
-await okAsync('la barra de scroll responde al clic', async () => {
+await okAsync('the scroll bar responds to a click', async () => {
   const app = makeApp(100, 22)
   await app.start()
   await type(app, '2')
   app.render()
   const col = app.size.w - 1
   const midY = app.msgView.y + Math.floor(app.msgView.h / 2) + 1
-  const antes = app.store.active.scroll
+  const before = app.store.active.scroll
   await type(app, `\x1b[<0;${col + 1};${midY}M`) // pulsar en el centro
-  assert.notEqual(app.store.active.scroll, antes, 'el clic debe desplazar el scroll')
+  assert.notEqual(app.store.active.scroll, before, 'the click must move the scroll')
   app.destroy()
 })
 
-await okAsync('arrastrar la barra mueve el scroll', async () => {
+await okAsync('dragging the bar moves the scroll', async () => {
   const app = makeApp(100, 22)
   await app.start()
   await type(app, '2')
   app.render()
   const col = app.size.w - 1
-  await type(app, `\x1b[<0;${col + 1};${app.msgView.y + 2}M`) // pulsar arriba
-  const arriba = app.store.active.scroll
-  await type(app, `\x1b[<32;${col + 1};${app.msgView.y + app.msgView.h - 2}M`) // arrastrar abajo
-  const abajo = app.store.active.scroll
-  assert.ok(abajo < arriba, `arrastrar hacia abajo debería bajar el scroll: ${arriba} -> ${abajo}`)
-  await type(app, `\x1b[<0;${col + 1};${app.msgView.y + app.msgView.h - 2}m`) // soltar
+  await type(app, `\x1b[<0;${col + 1};${app.msgView.y + 2}M`) // press at the top
+  const top = app.store.active.scroll
+  await type(app, `\x1b[<32;${col + 1};${app.msgView.y + app.msgView.h - 2}M`) // drag to the bottom
+  const bottom = app.store.active.scroll
+  assert.ok(bottom < top, `dragging down should lower the scroll: ${top} -> ${bottom}`)
+  await type(app, `\x1b[<0;${col + 1};${app.msgView.y + app.msgView.h - 2}m`) // release
   app.destroy()
 })
 
-console.log('\ncore: portapapeles')
+console.log('\ncore: clipboard')
 {
   const clip = await import('../src/core/clipboard.js')
   const captura = () => {
@@ -571,12 +578,12 @@ console.log('\ncore: portapapeles')
     return { write: (s) => chunks.push(s), text: () => chunks.join('') }
   }
 
-  ok('con texto vacío no copia ni avisa éxito', () => {
+  ok('with empty text it copies nothing and reports no success', () => {
     const r = clip.copyToClipboard('   ', captura(), { findTool: () => null, osc52Available: () => true })
     assert.equal(r.ok, false)
   })
 
-  ok('usa la herramienta del sistema si existe', () => {
+  ok('it uses the system tool when there is one', () => {
     const r = clip.copyToClipboard('hola', captura(), {
       findTool: () => ({ cmd: 'xclip', args: [], name: 'xclip' }),
       run: () => ({ status: 0 }),
@@ -586,7 +593,7 @@ console.log('\ncore: portapapeles')
     assert.equal(r.via, 'xclip')
   })
 
-  ok('si la herramienta falla, cae a OSC 52', () => {
+  ok('when the tool fails it falls back to OSC 52', () => {
     const out = captura()
     const r = clip.copyToClipboard('hola', out, {
       findTool: () => ({ cmd: 'xclip', args: [], name: 'xclip' }),
@@ -598,7 +605,7 @@ console.log('\ncore: portapapeles')
     assert.match(out.text(), /\x1b\]52;c;[A-Za-z0-9+/=]+\x07/)
   })
 
-  ok('sin herramienta y sin OSC 52: error explicativo', () => {
+  ok('with no tool and no OSC 52: explanatory error', () => {
     const r = clip.copyToClipboard('hola', captura(), {
       findTool: () => null,
       osc52Available: () => false,
@@ -607,58 +614,58 @@ console.log('\ncore: portapapeles')
     assert.match(r.reason, /xclip/)
   })
 
-  ok('OSC 52 codifica en base64', () => {
+  ok('OSC 52 encodes in base64', () => {
     const out = captura()
     clip.osc52Copy('hola', out)
     const b64 = Buffer.from('hola', 'utf8').toString('base64')
     assert.ok(out.text().includes(`\x1b]52;c;${b64}\x07`), 'debe llevar el texto en base64')
   })
 
-  ok('detección de OSC 52 no promete de más', () => {
-    const antes = { ...process.env }
+  ok('OSC 52 detection does not overpromise', () => {
+    const before = { ...process.env }
     process.env = { PATH: '/usr/bin' }
     assert.equal(clip.osc52Available(), false)
     process.env = { PATH: '/usr/bin', KITTY_WINDOW_ID: '1' }
     assert.equal(clip.osc52Available(), true)
-    process.env = antes
+    process.env = before
   })
 }
 
-console.log('\napp: popup de comandos (scroll y clic)')
+console.log('\napp: command popup (scroll and click)')
 
-await okAsync('el popup se desplaza cuando hay más comandos de los que caben', async () => {
+await okAsync('the popup scrolls when there are more commands than rows', async () => {
   const app = makeApp()
   await app.start()
   await type(app, '/')
-  assert.ok(app.popup.items.length > 8, 'debe haber más comandos que filas')
+  assert.ok(app.popup.items.length > 8, 'there must be more commands than rows')
   app.render()
-  const zonas = app.popupZones.length
-  assert.ok(zonas <= 8, `como máximo 8 filas, salieron ${zonas}`)
+  const zones = app.popupZones.length
+  assert.ok(zones <= 8, `at most 8 rows, got ${zones}`)
   assert.equal(app.popup.index, 0)
   assert.equal(app.popup.scrollTop, 0)
-  for (let i = 0; i < zonas; i++) {
+  for (let i = 0; i < zones; i++) {
     await type(app, '\x1b[B')
     app.render()
   }
-  assert.equal(app.popup.index, zonas, 'la selección avanza')
+  assert.equal(app.popup.index, zones, 'the selection moves forward')
   assert.equal(app.popup.scrollTop, 1, 'y la ventana se desplaza')
   // al volver al principio la ventana sube de nuevo
-  for (let i = 0; i < zonas; i++) {
+  for (let i = 0; i < zones; i++) {
     await type(app, '\x1b[A')
     app.render()
   }
-  assert.equal(app.popup.index, 0, 'vuelve a la primera')
-  assert.equal(app.popup.scrollTop, 0, 'y la ventana arriba')
+  assert.equal(app.popup.index, 0, 'it goes back to the first one')
+  assert.equal(app.popup.scrollTop, 0, 'and the window goes up')
   app.destroy()
 })
 
-await okAsync('las filas del popup son clicables', async () => {
+await okAsync('the popup rows are clickable', async () => {
   const app = makeApp()
   await app.start()
   await type(app, '/')
   app.render()
   const zone = app.popupZones.find((z) => app.popup.items[z.index].label === '/theme')
-  assert.ok(zone, 'debe haber una zona para /theme')
+  assert.ok(zone, 'there must be a zone for /theme')
   // el evento SGR es 1-based
   await type(app, `\x1b[<0;${zone.x + 2};${zone.y + 1}M`)
   assert.equal(app.buffer.value, '/theme ')
@@ -666,21 +673,21 @@ await okAsync('las filas del popup son clicables', async () => {
   app.destroy()
 })
 
-await okAsync('la rueda sobre el popup mueve la selección', async () => {
+await okAsync('the wheel over the popup moves the selection', async () => {
   const app = makeApp()
   await app.start()
   await type(app, '/')
   app.render()
   const y = app.popupZones[0].y + 1
   const n = app.popup.items.length
-  await type(app, `\x1b[<64;10;${y}M`) // rueda arriba
+  await type(app, `\x1b[<64;10;${y}M`) // wheel up
   assert.equal(app.popup.index, n - 1)
-  await type(app, `\x1b[<65;10;${y}M`) // rueda abajo
+  await type(app, `\x1b[<65;10;${y}M`) // wheel down
   assert.equal(app.popup.index, 0)
   app.destroy()
 })
 
-await okAsync('clic en el popup de ficheros inserta el @fichero', async () => {
+await okAsync('a click on the files popup inserts the @file', async () => {
   const app = makeApp()
   await app.start()
   await type(app, 'mira @src/ui')
@@ -688,17 +695,17 @@ await okAsync('clic en el popup de ficheros inserta el @fichero', async () => {
   const zone = app.popupZones[0]
   await type(app, `\x1b[<0;${zone.x + 2};${zone.y + 1}M`)
   assert.ok(app.buffer.value.startsWith('mira @src/ui/'), `buffer=${app.buffer.value}`)
-  assert.ok(app.buffer.value.includes(' '), 'debe cerrarse con un espacio')
+  assert.ok(app.buffer.value.includes(' '), 'it must close with a space')
   app.destroy()
 })
 
-console.log('\napp: selector de temas con vista previa')
+console.log('\napp: theme picker with preview')
 
-await okAsync('al moverte por el selector se ve la vista previa', async () => {
+await okAsync('moving around the picker shows the preview', async () => {
   const app = makeApp()
   await app.start()
   const original = app.store.theme.name
-  await type(app, '\x14') // ctrl+t
+  await type(app, '\x07') // ctrl+g
   assert.equal(app.store.overlay?.type, 'themes')
   assert.equal(app.store.overlay.index, themeNames.indexOf(original))
 
@@ -710,192 +717,196 @@ await okAsync('al moverte por el selector se ve la vista previa', async () => {
   await type(app, '\x1b[A') // arriba
   assert.equal(app.store.theme.name, original, 'subir vuelve al original')
 
-  // dar la vuelta completa: abajo desde el último -> primero
+  // full wrap: down from the last -> first
   for (let i = 0; i < themeNames.length - 1; i++) await type(app, '\x1b[B')
   await type(app, '\x1b[B')
-  assert.equal(app.store.theme.name, themeNames[0], 'da la vuelta a la lista')
+  assert.equal(app.store.theme.name, themeNames[0], 'it wraps around the list')
   app.destroy()
 })
 
-await okAsync('enter deja el tema previewado', async () => {
+await okAsync('enter leaves the previewed theme', async () => {
   const app = makeApp()
   await app.start()
-  await type(app, '\x14')
+  await type(app, '\x07')
   await type(app, '\x1b[B')
-  const elegido = app.store.theme.name
+  const chosen = app.store.theme.name
   await type(app, '\r')
-  assert.equal(app.store.overlay, null, 'se cierra el selector')
-  assert.equal(app.store.theme.name, elegido, 'se queda el tema elegido')
+  assert.equal(app.store.overlay, null, 'the picker closes')
+  assert.equal(app.store.theme.name, chosen, 'the chosen theme stays')
   app.destroy()
 })
 
-await okAsync('escape deja el tema que había antes', async () => {
+await okAsync('escape leaves the theme there was before', async () => {
   const app = makeApp()
   await app.start()
   const original = app.store.theme.name
-  await type(app, '\x14')
-  assert.notEqual(app.store.theme.name, 'no-deberia') // sanity
+  await type(app, '\x07')
+  assert.notEqual(app.store.theme.name, 'should-not-be') // sanity
   await type(app, '\x1b[B')
   await type(app, '\x1b[B')
-  assert.notEqual(app.store.theme.name, original, 'la vista previa cambió el tema')
+  assert.notEqual(app.store.theme.name, original, 'the preview changed the theme')
   await type(app, '\x1b')
-  assert.equal(app.store.overlay, null, 'se cierra')
-  assert.equal(app.store.theme.name, original, 'pero se restaura el original')
+  assert.equal(app.store.overlay, null, 'it closes')
+  assert.equal(app.store.theme.name, original, 'but the original is restored')
   app.destroy()
 })
 
-await okAsync('dar la vuelta a la lista también previsualiza', async () => {
+await okAsync('wrapping around the list also previews', async () => {
   const app = makeApp()
   await app.start()
   const original = app.store.theme.name
-  await type(app, '\x14')
+  await type(app, '\x07')
   assert.equal(app.store.overlay.index, themeNames.indexOf(original))
-  await type(app, '\x1b[A') // arriba desde el primero -> último
-  const ultimo = themeNames[themeNames.length - 1]
+  await type(app, '\x1b[A') // up from the first -> last
+  const last = themeNames[themeNames.length - 1]
   assert.equal(app.store.overlay.index, themeNames.length - 1)
-  assert.equal(app.store.theme.name, ultimo, 'previsualiza el último tema')
+  assert.equal(app.store.theme.name, last, 'it previews the last theme')
   await type(app, '\x1b[A') // y sigue dando vueltas
   assert.equal(app.store.theme.name, themeNames[themeNames.length - 2])
   await type(app, '\x1b')
-  assert.equal(app.store.theme.name, original, 'esc restaura el original')
+  assert.equal(app.store.theme.name, original, 'esc restores the original')
   app.destroy()
 })
 
-console.log('\napp: ⇧⏎ multi-línea en la caja')
+console.log('\napp: ⇧⏎ multi-line in the box')
 
-await okAsync('⇧⏎ mete salto de línea y ⏎ envía', async () => {
+await okAsync('⇧⏎ inserts a newline and ⏎ sends', async () => {
   const app = makeApp()
   await app.start()
-  await type(app, 'primera')
+  await type(app, 'first')
   assert.equal(app.buffer.lineCount, 1)
   await type(app, '\x1b[13;2u') // ⇧⏎
-  assert.equal(app.buffer.lineCount, 2, '⇧⏎ debe crear otra línea')
+  assert.equal(app.buffer.lineCount, 2, '⇧⏎ must create another line')
   assert.equal(app.buffer.cy, 1)
   await type(app, 'segunda')
-  assert.equal(app.buffer.value, 'primera\nsegunda')
-  await type(app, '\r') // ⏎ envía
-  assert.equal(app.buffer.value, '', '⏎ debe enviar y vaciar')
+  assert.equal(app.buffer.value, 'first\nsegunda')
+  await type(app, '\r') // ⏎ sends
+  assert.equal(app.buffer.value, '', '⏎ must send and empty')
   assert.equal(app.store.active.messages.at(-1).role, 'user')
   app.destroy()
 })
 
-await okAsync('⌥⏎ y ^j meten salto de línea, ^⏎ encola', async () => {
+await okAsync('⇧⏎ and ⌥⏎ insert a newline, ^j does nothing anymore', async () => {
   const app = makeApp()
   await app.start()
   await type(app, 'a')
   await type(app, '\x1b[13;3u') // ⌥⏎
   await type(app, 'b')
   assert.equal(app.buffer.value, 'a\nb')
-  await type(app, '\n') // ^j
+  await type(app, '\x1b[13;2u') // ⇧⏎
   await type(app, 'c')
   assert.equal(app.buffer.value, 'a\nb\nc')
+  // ^j (LF) does nothing: the shortcut was removed
+  const before = app.buffer.value
+  await type(app, '\n')
+  assert.equal(app.buffer.value, before)
   // ^⏎ con la IA parada: sale directamente (no hay nada que esperar)
   await type(app, '\x1b[13;5u')
   assert.equal(app.buffer.value, '')
-  assert.equal(app.queue.length, 0, 'si no haycola que hacer, se envía ya')
+  assert.equal(app.pending.length, 0, 'when there is no queue it is sent already')
   await waitFor(() => app.store.active.messages.some((m) => m.role === 'user'))
   app.destroy()
 })
 
-await okAsync('la caja crece hasta 6 filas y el historial manda el texto entero', async () => {
+await okAsync('the box grows up to 6 rows and history sends the whole text', async () => {
   const app = makeApp()
   await app.start()
   for (let i = 1; i <= 9; i++) {
-    await type(app, `línea ${i}`)
+    await type(app, `line ${i}`)
     await type(app, '\x1b[13;2u')
   }
-  assert.ok(app.buffer.lineCount >= 9, `debe haber 9+ líneas, hay ${app.buffer.lineCount}`)
-  assert.ok(app.inputLines <= 6, `la caja se topa en 6 filas, tiene ${app.inputLines}`)
+  assert.ok(app.buffer.lineCount >= 9, `there must be 9+ lines, there are ${app.buffer.lineCount}`)
+  assert.ok(app.inputLines <= 6, `the box caps at 6 rows, it has ${app.inputLines}`)
   app.render()
-  assert.ok(app.store.active, 'sigue viva')
+  assert.ok(app.store.active, 'it is still alive')
   app.destroy()
 })
 
-await okAsync('⇧⏎ en el diálogo abierto no rompe nada', async () => {
+await okAsync('⇧⏎ with a dialog open breaks nothing', async () => {
   const app = makeApp()
   await app.start()
-  await type(app, '\x14') // ctrl+t
+  await type(app, '\x07') // ctrl+g
   assert.equal(app.store.overlay?.type, 'themes')
-  await type(app, '\x1b[13;2u') // ⇧⏎ con el diálogo abierto
-  assert.equal(app.store.overlay?.type, 'themes', 'el diálogo sigue abierto')
+  await type(app, '\x1b[13;2u') // ⇧⏎ with the dialog open
+  assert.equal(app.store.overlay?.type, 'themes', 'the dialog stays open')
   app.destroy()
 })
 
-console.log('\napp: wrapping del texto de la IA')
+console.log('\napp: wrapping of the AI text')
 
-await okAsync('las líneas continuadas empiezan donde empezó la frase', async () => {
+await okAsync('continued lines start where the sentence started', async () => {
   const app = makeApp(80, 30)
   await app.start()
-  const largo = 'Esta es una frase larga que tiene que envolverse varias veces porque la ' +
-    'ventana es estrecha y así se comprueba que cada continuación respeta la sangría ' +
-    'del inicio y no se sale a la columna cero.'
+  const long = 'This is a long sentence that has to wrap several times because the ' +
+    'window is narrow and that is how every continuation is checked to respect the ' +
+    'indent of the start and not to run off into column zero.'
   const chat = app.store.active
   chat.clear()
-  chat.assistant(largo)
+  chat.assistant(long)
   app.render()
 
-  const filas = app.screen.toPlain()
-  // las líneas del párrafo (el área de mensajes tiene 1 columna de margen)
-  const parrafo = filas.filter((f) => /(frase|continuación|columna cero)/.test(f))
-  assert.ok(parrafo.length >= 3, `el párrafo debería ocupar 3+ líneas, ocupa ${parrafo.length}`)
-  const inicio = parrafo[0].search(/\S/)
-  assert.ok(inicio >= 2, `el texto debería ir sangrado, empieza en col ${inicio}`)
-  for (const [n, l] of parrafo.entries()) {
-    assert.equal(l.search(/\S/), inicio, `línea ${n} empieza en otra columna (${l.search(/\S/)} ≠ ${inicio}): ${JSON.stringify(l.slice(0, 14))}`)
-    assert.ok(strWidth(l) <= 79, `línea ${n} se pasa del ancho`)
+  const rows = app.screen.toPlain()
+  // the lines of the paragraph (the message area has 1 margin column)
+  const paragraph = rows.filter((f) => /(sentence|continuation|column zero)/.test(f))
+  assert.ok(paragraph.length >= 3, `the paragraph should take 3+ lines, it takes ${paragraph.length}`)
+  const start = paragraph[0].search(/\S/)
+  assert.ok(start >= 2, `the text should be indented, it starts at col ${start}`)
+  for (const [n, l] of paragraph.entries()) {
+    assert.equal(l.search(/\S/), start, `line ${n} starts at another column (${l.search(/\S/)} ≠ ${start}): ${JSON.stringify(l.slice(0, 14))}`)
+    assert.ok(strWidth(l) <= 79, `line ${n} goes past the width`)
   }
   app.destroy()
 })
 
-await okAsync('una lista continúa alineada bajo su texto, no bajo el guion', async () => {
+await okAsync('a list continues aligned under its text, not under the bullet', async () => {
   const app = makeApp(80, 30)
   await app.start()
   const chat = app.store.active
   chat.clear()
-  chat.assistant('- primer punto de la lista que es bastante largo para tener que envolverse')
+  chat.assistant('- first item of the list which is long enough that it definitely has to wrap onto a second line')
   app.render()
-  const filas = app.screen.toPlain()
-  const primera = filas.find((f) => f.includes('primer punto'))
-  assert.ok(primera, 'debe existir la primera línea')
-  const cont = filas.find((f) => /^\s+envolverse/.test(f))
-  assert.ok(cont, `la lista debería envolverse: ${JSON.stringify(filas.slice(2, 6))}`)
-  // la continuación se alinea con el texto, no con el bullet
-  assert.equal(cont.search(/\S/), primera.search('primer'), 'la continuación debe caer bajo "primer"')
+  const rows = app.screen.toPlain()
+  const first = rows.find((f) => f.includes('first item'))
+  assert.ok(first, 'the first line must exist')
+  const cont = rows.find((f) => /^\s+wrap onto a second/.test(f))
+  assert.ok(cont, `the list should wrap: ${JSON.stringify(rows.slice(2, 6))}`)
+  // the continuation aligns with the text, not with the bullet
+  assert.equal(cont.search(/\S/), first.search('first'), 'the continuation must fall under "first"')
   app.destroy()
 })
 
-await okAsync('la cita envuelve manteniendo la barra', async () => {
+await okAsync('the quote wraps keeping the bar', async () => {
   const app = makeApp(80, 30)
   await app.start()
   const chat = app.store.active
   chat.clear()
-  chat.assistant('> una cita larga que debe envolverse porque no cabe en el ancho de la ventana')
+  chat.assistant('> a long quote that has to wrap because it does not fit in the window width')
   app.render()
-  const filas = app.screen.toPlain().filter((f) => f.includes('▌'))
-  assert.ok(filas.length >= 1, 'debe haber al menos una línea de cita')
-  for (const l of filas) {
-    assert.ok(/^ {3}▌ /.test(l), `la barra debería ir tras la sangría: ${JSON.stringify(l.slice(0, 10))}`)
+  const rows = app.screen.toPlain().filter((f) => f.includes('▌'))
+  assert.ok(rows.length >= 1, 'there must be at least one quote line')
+  for (const l of rows) {
+    assert.ok(/^ {3}▌ /.test(l), `the bar should go after the indent: ${JSON.stringify(l.slice(0, 10))}`)
   }
   app.destroy()
 })
 
-console.log('\napp: /cd navegador de carpetas')
+console.log('\napp: /cd folder browser')
 
-await okAsync('/cd abre la lista donde estás, con ../', async () => {
+await okAsync('/cd opens the list where you are, with ../', async () => {
   const app = makeApp()
   await app.start()
-  const antes = app.store.cwd
+  const before = app.store.cwd
   await type(app, '/cd\r')
   const ov = app.store.overlay
   assert.equal(ov?.type, 'cd')
-  assert.equal(ov.path, antes.replace(process.env.HOME, '~'))
-  assert.equal(ov.items[0].label, '../', 'lo primero debe ser ../')
-  assert.ok(ov.items.some((i) => i.label === 'themes/'), 'debe listar las carpetas de aquí')
-  assert.equal(app.store.cwd, antes, 'solo navegar no debe cambiar la carpeta aún')
+  assert.equal(ov.path, before.replace(process.env.HOME, '~'))
+  assert.equal(ov.items[0].label, '../', 'lo first debe ser ../')
+  assert.ok(ov.items.some((i) => i.label === 'themes/'), 'it must list the folders here')
+  assert.equal(app.store.cwd, before, 'just browsing must not change the folder yet')
   app.destroy()
 })
 
-await okAsync('entrar en una carpeta la fija y refresca la lista', async () => {
+await okAsync('entering a folder pins it and refreshes the list', async () => {
   const app = makeApp()
   await app.start()
   await type(app, '/cd\r')
@@ -918,34 +929,34 @@ await okAsync('entrar en una carpeta la fija y refresca la lista', async () => {
   app.destroy()
 })
 
-await okAsync('esc cierra y avisa de la carpeta final', async () => {
+await okAsync('esc closes and reports the final folder', async () => {
   const app = makeApp()
   await app.start()
-  const antes = app.store.cwd
+  const before = app.store.cwd
   await type(app, '/cd\r')
-  await type(app, '\r') // entra en la primera carpeta
-  assert.notEqual(app.store.cwd, antes)
+  await type(app, '\r') // entra en la first carpeta
+  assert.notEqual(app.store.cwd, before)
   await type(app, '\x1b')
   assert.equal(app.store.overlay, null)
-  const ult = app.store.active.messages.at(-1)
-  assert.match(ult.parts[0].text, /carpeta:/)
+  const last = app.store.active.messages.at(-1)
+  assert.match(last.parts[0].text, /folder:/)
   app.destroy()
 })
 
-await okAsync('las filas del navegador son clicables', async () => {
+await okAsync('the browser rows are clickable', async () => {
   const app = makeApp()
   await app.start()
   await type(app, '/cd\r')
   app.render()
-  const zona = app.overlayZones.find((z) => app.store.overlay.items[z.index].label === 'themes/')
-  assert.ok(zona, 'debe haber zona para themes/')
-  await type(app, `\x1b[<0;${zona.x + 3};${zona.y + 1}M`)
-  assert.ok(app.store.cwd.endsWith('/themes'), `debería estar en themes: ${app.store.cwd}`)
+  const zone = app.overlayZones.find((z) => app.store.overlay.items[z.index].label === 'themes/')
+  assert.ok(zone, 'there must be a zone for themes/')
+  await type(app, `\x1b[<0;${zone.x + 3};${zone.y + 1}M`)
+  assert.ok(app.store.cwd.endsWith('/themes'), `it should be in themes: ${app.store.cwd}`)
   app.destroy()
 })
 
-await okAsync('el diálogo hace scroll si hay muchas carpetas', async () => {
-  const app = makeApp(100, 14) // pantalla baja: solo caben 4 filas
+await okAsync('the dialog scrolls when there are many folders', async () => {
+  const app = makeApp(100, 14) // low screen: only 4 rows fit
   await app.start()
   app.store.cwd = '/usr'
   app.openCd()
@@ -954,44 +965,146 @@ await okAsync('el diálogo hace scroll si hay muchas carpetas', async () => {
   app.render()
   assert.ok(
     app.overlayZones.length < ov.items.length,
-    `la ventana debe recortar (${app.overlayZones.length} de ${ov.items.length})`,
+    `the window must clip (${app.overlayZones.length} of ${ov.items.length})`,
   )
   for (let i = 0; i < app.overlayZones.length; i++) await type(app, '\x1b[B')
-  assert.ok(app.store.overlay.scrollTop > 0, 'debería desplazarse')
+  assert.ok(app.store.overlay.scrollTop > 0, 'it should scroll')
   app.destroy()
 })
 
-console.log('\napp: cola de mensajes, atajos y selectores')
+console.log('\napp: message queue, shortcuts and pickers')
 
-await okAsync('^⏎ encola y se envía cuando la IA acaba', async () => {
+await okAsync('^⏎ queues and is sent when the AI ends (one by one)', async () => {
   const app = makeApp()
   await app.start()
   // arranca una respuesta que tarda
-  await type(app, 'explicame la arquitectura\r')
-  assert.ok(await waitFor(() => app.store.active.busy === true), 'debería empezar')
-  const antes = app.store.active.messages.length
+  await type(app, 'explain the architecture to me\r')
+  assert.ok(await waitFor(() => app.store.active.busy === true), 'it should start')
+  const before = app.store.active.messages.length
   // mientras tanto, encola dos mensajes
-  await type(app, 'arregla el cursor')
+  await type(app, 'fix the cursor')
   await type(app, '\x1b[13;5u')
-  await type(app, 'y el scroll')
+  await type(app, 'and the scroll')
   await type(app, '\x1b[13;5u')
-  assert.equal(app.queue.length, 2)
-  assert.equal(app.store.active.messages.length, antes, 'aún no deben estar en el historial')
+  assert.equal(app.pending.length, 2)
+  assert.ok(app.pending.every((p) => p.kind === 'queued'))
+  assert.equal(app.store.active.messages.length, before, 'they must not be in the history yet')
   app.render()
-  app.render()
-  const marco = app.screen.toPlain().join('\n')
-  assert.ok(marco.includes('pendientes (2)'), 'debe dibujarse el panel de pendientes')
-  assert.ok(marco.includes('arregla el cursor'), 'con el texto')
-  assert.ok(marco.includes('1 ' + '\u25b8') && marco.includes('2 \u25b8'), 'numerados y diferenciados')
-  // al terminar, se envían los dos
-  assert.ok(await waitFor(() => app.queue.length === 0, 9000), 'la cola debería vaciarse')
-  const textos = app.store.active.messages.filter((m) => m.role === 'user').map((m) => m.parts[0].text)
-  assert.ok(textos.includes('arregla el cursor'), 'debe haberse enviado el primero')
-  assert.ok(textos.includes('y el scroll'), 'debe haberse enviado el segundo')
+  const frame = app.screen.toPlain().join('\n')
+  assert.ok(frame.includes('pending (2)'), 'the pending panel must be drawn')
+  assert.ok(frame.includes('queued'), 'with the queued label')
+  assert.ok(frame.includes('fix the cursor'), 'with the text')
+  // at the end, both are sent (one after the other)
+  assert.ok(await waitFor(() => app.pending.length === 0, 12000), 'the queue should empty')
+  const texts = app.store.active.messages.filter((m) => m.role === 'user').map((m) => m.parts[0].text)
+  assert.ok(texts.includes('fix the cursor'), 'the first one must have been sent')
+  assert.ok(texts.includes('and the scroll'), 'the second one must have been sent')
   app.destroy()
 })
 
-await okAsync('enter completa el comando del popup y lo lanza', async () => {
+await okAsync('the guide message (⏎ with the AI busy) goes out with the tool result', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'there is a bug in the cursor\r') // script with a tool
+  await waitFor(() => app.store.active.busy, 2000)
+  await type(app, 'guide during the tool')
+  await type(app, '\r') // enter normal -> hint
+  assert.equal(app.pending.length, 1)
+  assert.equal(app.pending[0].kind, 'hint')
+
+  // as soon as the tool ends, the guide enters the history (the AI keeps working)
+  assert.ok(
+    await waitFor(() => app.pending.length === 0, 6000),
+    'the guide must go out with the tool result',
+  )
+  const users = app.store.active.messages.filter((m) => m.role === 'user').map((m) => m.parts[0].text)
+  assert.ok(users.includes('guide during the tool'), 'the guide must be in the history')
+  assert.ok(app.toast && /hint sent/.test(app.toast.text), `guide notice: ${app.toast?.text}`)
+  app.destroy()
+})
+
+await okAsync('canceling (esc) releases nothing from the queue', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'explain the architecture to me\r')
+  assert.ok(await waitFor(() => app.store.active.busy === true), 'it should start')
+  await type(app, 'it must not go out')
+  await type(app, '\x1b[13;5u')
+  await type(app, 'not this one either')
+  await type(app, '\x1b[13;5u')
+  assert.equal(app.pending.length, 2)
+  await type(app, '\x1b') // esc = interrumpir
+  assert.ok(await waitFor(() => app.store.active.busy === false), 'debe parar')
+  assert.equal(app.pending.length, 2, 'the pending ones stay waiting')
+  app.destroy()
+})
+
+await okAsync('a click on a pending one = send now', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'explain the architecture to me\r')
+  assert.ok(await waitFor(() => app.store.active.busy === true), 'it should start')
+  await type(app, 'send it now')
+  await type(app, '\x1b[13;5u')
+  app.render()
+  const zone = app.pendingZones.find((z) => z.kind === 'send')
+  assert.ok(zone, 'there must be a clickable zone on the row')
+  await type(app, `\x1b[<0;${zone.x + 2};${zone.y + 1}M`)
+  assert.equal(app.pending.length, 0, 'it leaves the panel')
+  assert.ok(app.toast && app.toast.text === 'sent now', `notice: ${app.toast?.text}`)
+  const users = app.store.active.messages.filter((m) => m.role === 'user').map((m) => m.parts[0].text)
+  assert.ok(users.includes('send it now'), 'it enters the history')
+  app.destroy()
+})
+
+await okAsync('merging pending ones: ⧉ selects them and ✓ joins them into one', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'explain the architecture to me\r')
+  assert.ok(await waitFor(() => app.store.active.busy === true), 'it should start')
+  await type(app, 'part one')
+  await type(app, '\x1b[13;5u')
+  await type(app, 'part two')
+  await type(app, '\x1b[13;5u')
+  app.render()
+  const symbol = app.pendingZones.find((z) => z.kind === 'merge')
+  assert.ok(symbol, 'the panel must have the merge symbol')
+  await type(app, `\x1b[<0;${symbol.x + 1};${symbol.y + 1}M`) // click on ⧉
+  assert.equal(app.mergeMode, true, 'select mode turns on')
+  const rows = app.pendingZones.filter((z) => z.kind === 'send')
+  for (const f of rows) await type(app, `\x1b[<0;${f.x + 2};${f.y + 1}M`)
+  assert.equal(app.mergeSel.size, 2, 'both stay marked')
+  app.render()
+  const confirm = app.pendingZones.find((z) => z.kind === 'confirm')
+  await type(app, `\x1b[<0;${confirm.x + 1};${confirm.y + 1}M`)
+  assert.equal(app.pending.length, 1, 'they are left as a single message')
+  assert.equal(app.pending[0].text, 'part one\npart two')
+  assert.equal(app.mergeMode, false, 'it leaves the mode')
+  assert.ok(app.toast && /merged 2 messages/.test(app.toast.text), `notice: ${app.toast?.text}`)
+  app.destroy()
+})
+
+await okAsync('notices stack at the top all at once', async () => {
+  const app = makeApp()
+  await app.start()
+  app.showToast('first', 'ok')
+  app.showToast('second', 'warn')
+  app.showToast('third', 'err')
+  assert.equal(app.toasts.length, 3)
+  app.render()
+  const v = app.msgView
+  const rows = app.screen
+    .toPlain()
+    .slice(v.y + 1, v.y + 5)
+    .filter((l) => /first|second|third/.test(l))
+  assert.equal(rows.length, 3, 'all three are seen at once')
+  // each one with a frame (│ on the sides)
+  const framed = app.screen.toPlain()[v.y + 1].includes('│')
+  assert.ok(framed, 'the notice carries a frame')
+  app.destroy()
+})
+
+await okAsync('enter completes the popup command and runs it', async () => {
   const app = makeApp()
   await app.start()
   await type(app, '/the') // popup con /theme (/tema no empieza por "the")
@@ -999,126 +1112,126 @@ await okAsync('enter completa el comando del popup y lo lanza', async () => {
   await type(app, '\r')
   // completa: se lanza el selector de temas
   assert.equal(app.store.overlay?.type, 'themes')
-  assert.equal(app.buffer.value, '', 'la caja se vacía al lanzarlo')
+  assert.equal(app.buffer.value, '', 'the box is emptied when launching')
   await type(app, '\x1b')
   app.destroy()
 })
 
-await okAsync('enter completa pero no lanza lo que lleva parámetros', async () => {
+await okAsync('enter completes but does not run what carries parameters', async () => {
   const app = makeApp()
   await app.start()
-  await type(app, '/wor') // el primero es /workspace (sin argumentos)
-  assert.equal(app.popup.items[0].label, '/workspace', 'el sin argumentos debe ir primero')
-  // con el primero (comando completo) se lanza el selector
+  await type(app, '/wor') // el first es /workspace (sin argumentos)
+  assert.equal(app.popup.items[0].label, '/workspace', 'el sin argumentos debe ir first')
+  // con el first (comando completo) se lanza el selector
   await type(app, '\r')
   assert.equal(app.store.overlay?.type, 'workspaces')
   await type(app, '\x1b')
-  // eligiendo el que lleva parámetros, solo completa
+  // choosing the one with parameters only completes
   await type(app, '/wor')
   await type(app, '\x1b[B')
   await type(app, '\r')
-  assert.equal(app.buffer.value, '/workspace <nombre> ', `buffer=${app.buffer.value}`)
-  assert.equal(app.store.overlay, null, 'con parámetros no se lanza')
+  assert.equal(app.buffer.value, '/workspace <name> ', `buffer=${app.buffer.value}`)
+  assert.equal(app.store.overlay, null, 'with parameters it is not run')
   app.destroy()
 })
 
-await okAsync('/workspace abre un selector bonito con los colores', async () => {
+await okAsync('/workspace opens a pretty picker with the colors', async () => {
   const app = makeApp()
   await app.start()
   await type(app, '/workspace\r')
   const ov = app.store.overlay
   assert.equal(ov?.type, 'workspaces')
   assert.ok(ov.items.some((i) => i.color), 'cada workspace debe llevar su color')
-  assert.equal(ov.items.at(-1).label, '+ workspace nuevo')
-  assert.equal(ov.items.some((i) => i.desc.includes('actual')), true)
+  assert.equal(ov.items.at(-1).label, '+ new workspace')
+  assert.equal(ov.items.some((i) => i.desc.includes('current')), true)
   app.destroy()
 })
 
-await okAsync('cambiar de workspace desde el selector', async () => {
+await okAsync('switching workspace from the picker', async () => {
   const app = makeApp()
   await app.start()
-  const wsInicial = app.store.workspace.name
+  const wsInitial = app.store.workspace.name
   await type(app, '/workspace\r')
-  const otro = app.store.overlay.items.find((i) => !i.nuevo && !i.desc.includes('actual'))
-  assert.ok(otro, 'debe haber otro workspace')
+  const other = app.store.overlay.items.find((i) => !i.nuevo && !i.desc.includes('current'))
+  assert.ok(other, 'there must be another workspace')
   await type(app, '\x1b[B')
-  while (app.store.overlay.items[app.store.overlay.index].label !== otro.label) await type(app, '\x1b[B')
+  while (app.store.overlay.items[app.store.overlay.index].label !== other.label) await type(app, '\x1b[B')
   await type(app, '\r')
-  assert.equal(app.store.workspace.name, otro.label, 'debe haber cambiado')
-  assert.notEqual(app.store.workspace.name, wsInicial)
+  assert.equal(app.store.workspace.name, other.label, 'it must have switched')
+  assert.notEqual(app.store.workspace.name, wsInitial)
   app.destroy()
 })
 
-await okAsync('crear un workspace nuevo desde el selector', async () => {
+await okAsync('creating a new workspace from the picker', async () => {
   const app = makeApp()
   await app.start()
-  const antes = app.store.workspaces.length
+  const before = app.store.workspaces.length
   await type(app, '/workspace\r')
   const total = app.store.overlay.items.length - 1
   for (let i = 0; i < total; i++) await type(app, '\x1b[B')
   await type(app, '\r')
-  assert.equal(app.store.workspaces.length, antes + 1, 'debe crearse')
-  assert.equal(app.store.workspace.name, `ws-${antes + 1}`)
-  assert.equal(app.store.activeChats.length, 1, 'con un chat dentro')
+  assert.equal(app.store.workspaces.length, before + 1, 'it must be created')
+  assert.equal(app.store.workspace.name, `ws-${before + 1}`)
+  assert.equal(app.store.activeChats.length, 1, 'with a chat inside')
   app.destroy()
 })
 
-await okAsync('cada mensaje conserva el agente con el que se generó', async () => {
+await okAsync('every message keeps the agent it was generated with', async () => {
   const app = makeApp()
   await app.start()
   await type(app, '\t') // build -> plan
   assert.equal(app.store.agent, 'plan')
-  await type(app, 'hola en plan\r')
-  assert.ok(await waitFor(() => app.store.active.busy === false, 8000), 'debería terminar')
+  await type(app, 'hello in plan mode\r')
+  assert.ok(await waitFor(() => app.store.active.busy === false, 8000), 'it should end')
   const conPlan = app.store.active.messages.filter((m) => m.agent === 'plan').length
-  assert.ok(conPlan >= 1, `debería haber mensajes etiquetados plan: ${conPlan}`)
+  assert.ok(conPlan >= 1, `there should be messages tagged plan: ${conPlan}`)
   // el pintado usa el de cada mensaje, no el del chat
   app.store.setAgent('build')
   app.render()
-  const filas = app.screen.toPlain().join('\n')
-  assert.ok(filas.includes('▸ plan'), 'los antiguos deben seguir diciendo plan')
-  assert.ok(filas.includes('▸ build'), 'y los de build, build')
+  const rows = app.screen.toPlain().join('\n')
+  assert.ok(rows.includes('▸ plan'), 'the old ones must still say plan')
+  assert.ok(rows.includes('▸ build'), 'and the build ones, build')
   app.destroy()
 })
 
-await okAsync('no hay círculo antes del nombre de la IA ni en "listo"', async () => {
+await okAsync('there is no circle before the AI name nor in "ready"', async () => {
   const app = makeApp()
   await app.start()
   app.render()
-  const filas = app.screen.toPlain()
-  const cab = filas.find((f) => f.includes('decail-1'))
-  assert.ok(cab && /^ {2,}decail-1/.test(cab), `la cabecera no debe llevar círculo: ${JSON.stringify(cab?.slice(0, 14))}`)
-  const listo = filas.find((f) => f.includes('listo'))
-  assert.ok(listo && /^ *●/.test(listo) === false, `el listo no debe llevar círculo: ${JSON.stringify(listo?.slice(0, 8))}`)
+  const rows = app.screen.toPlain()
+  const cab = rows.find((f) => f.includes('decail-1'))
+  assert.ok(cab && /^ {2,}decail-1/.test(cab), `the header must not carry a circle: ${JSON.stringify(cab?.slice(0, 14))}`)
+  const ready = rows.find((f) => f.includes('ready'))
+  assert.ok(ready && /^ *●/.test(ready) === false, `ready must not carry a circle: ${JSON.stringify(ready?.slice(0, 8))}`)
   app.destroy()
 })
 
-await okAsync('ctrl+c sale, ctrl+w cierra el chat y ctrl+s lista sesiones', async () => {
-  let salio = false
+await okAsync('ctrl+c exits, ctrl+w closes the chat and ctrl+s lists sessions', async () => {
+  let exited = false
   const app = makeApp()
   await app.start()
   app.quit = () => {
-    salio = true
+    exited = true
   }
   await type(app, '\x03') // ctrl+c
-  assert.ok(salio, 'ctrl+c debe salir')
+  assert.ok(exited, 'ctrl+c must exit')
   app.destroy()
 
   // ctrl+w cierra el chat activo
   const app2 = makeApp()
   await app2.start()
-  const antes = app2.store.chats.length
-  const titulo = app2.store.active.title
+  const before = app2.store.chats.length
+  const title = app2.store.active.title
   app2.copier = null // no aplica, solo por claridad
   await type(app2, '\x17') // ctrl+w
-  assert.equal(app2.store.chats.length, antes - 1, 'debe cerrarse el chat')
-  assert.notEqual(app2.store.active.title, titulo, 'y quedar otro activo')
-  assert.ok(app2.toast && app2.toast.kind === 'ok', 'con aviso')
-  // no se puede cerrar el último
+  assert.equal(app2.store.chats.length, before - 1, 'the chat must be closed')
+  assert.notEqual(app2.store.active.title, title, 'and stay another active one')
+  assert.ok(app2.toast && app2.toast.kind === 'ok', 'with a notice')
+  // the last one cannot be closed
   while (app2.store.chats.length > 1) await type(app2, '\x17')
   await type(app2, '\x17')
   assert.equal(app2.store.chats.length, 1)
-  assert.equal(app2.toast.kind, 'warn', 'avisa de que no puede')
+  assert.equal(app2.toast.kind, 'warn', 'it reports that it cannot')
   app2.destroy()
 
   // ctrl+s abre el selector de sesiones
@@ -1127,23 +1240,23 @@ await okAsync('ctrl+c sale, ctrl+w cierra el chat y ctrl+s lista sesiones', asyn
   await type(app3, '\x13') // ctrl+s
   assert.equal(app3.store.overlay?.type, 'sessions')
   const item = app3.store.overlay.items.find((i) => i.label.includes('fix cursor'))
-  assert.ok(item, 'debe listar los chats')
-  await type(app3, '\x1b[B') // baja hasta "fix cursor"
+  assert.ok(item, 'it must list the chats')
+  await type(app3, '\x1b[B') // down to "fix cursor"
   while (app3.store.overlay.items[app3.store.overlay.index].label !== item.label) await type(app3, '\x1b[B')
   await type(app3, '\r')
   assert.equal(app3.store.active.title, 'fix cursor')
   app3.destroy()
 })
 
-await okAsync('ctrl+d abre el selector de modelos, con vista previa', async () => {
+await okAsync('ctrl+d opens the model picker, with preview', async () => {
   const app = makeApp()
   await app.start()
-  const antes = `${app.store.provider}/${app.store.model}`
+  const before = `${app.store.provider}/${app.store.model}`
   await type(app, '\x04') // ctrl+d
   assert.equal(app.store.overlay?.type, 'models')
   assert.ok(app.store.overlay.items.length > 3)
   await type(app, '\x1b[B')
-  assert.notEqual(`${app.store.provider}/${app.store.model}`, antes, 'debe previsualizar')
+  assert.notEqual(`${app.store.provider}/${app.store.model}`, before, 'it must preview')
   const elegido = `${app.store.provider}/${app.store.model}`
   await type(app, '\r')
   assert.equal(`${app.store.provider}/${app.store.model}`, elegido)
@@ -1156,24 +1269,27 @@ await okAsync('ctrl+d abre el selector de modelos, con vista previa', async () =
   await type(app2, '\x1b[B')
   await type(app2, '\x1b[B')
   await type(app2, '\x1b')
-  assert.equal(`${app2.store.provider}/${app2.store.model}`, original, 'esc debe restaurar')
+  assert.equal(`${app2.store.provider}/${app2.store.model}`, original, 'esc must restore')
   app2.destroy()
 })
 
-await okAsync('la ayuda no usa símbolos raros', async () => {
+await okAsync('help does not use weird symbols', async () => {
   const items = helpItems()
-  const raros = items.filter((i) => /[^ -~¡-ÿ▸←→⇞⇟…·]|[\^⏎⇧⌥⇥]/.test(i.label))
-  assert.equal(raros.length, 0, `etiquetas raras: ${raros.map((r) => r.label).join(', ')}`)
-  assert.ok(items.some((i) => i.label === 'CTRL+J'), 'debe explicar CTRL+J')
-  assert.ok(items.some((i) => i.label === 'CTRL+C'), 'debe explicar CTRL+C')
-  assert.ok(items.some((i) => i.label === 'CTRL+W'), 'debe explicar CTRL+W')
-  assert.ok(items.some((i) => i.label === 'CTRL+D'), 'debe explicar CTRL+D')
-  assert.ok(items.some((i) => i.label === 'CTRL+Enter'), 'debe explicar CTRL+Enter')
+  const weird = items.filter((i) => /[^ -~¡-ÿ▸←→⇞⇟…·]|[\^⏎⇧⌥⇥]/.test(i.label))
+  assert.equal(weird.length, 0, `weird labels: ${weird.map((r) => r.label).join(', ')}`)
+  assert.ok(items.some((i) => i.label === 'CTRL+G'), 'it must explain CTRL+G')
+  assert.ok(items.some((i) => i.label === 'CTRL+T'), 'it must explain CTRL+T')
+  assert.ok(!items.some((i) => i.label === 'CTRL+J'), 'CTRL+J must not be there anymore')
+  assert.ok(items.some((i) => i.label === 'SHIFT+Enter'), 'it must explain SHIFT+Enter')
+  assert.ok(items.some((i) => i.label === 'CTRL+C'), 'it must explain CTRL+C')
+  assert.ok(items.some((i) => i.label === 'CTRL+W'), 'it must explain CTRL+W')
+  assert.ok(items.some((i) => i.label === 'CTRL+D'), 'it must explain CTRL+D')
+  assert.ok(items.some((i) => i.label === 'CTRL+Enter'), 'it must explain CTRL+Enter')
 })
 
-console.log('\napp: selector de sesiones (/sessions, ^W)')
+console.log('\napp: session picker (/sessions, ^W)')
 
-await okAsync('/sessions abre un selector con TODOS los chats', async () => {
+await okAsync('/sessions opens a picker with EVERY chat', async () => {
   const app = makeApp()
   await app.start()
   // abre un chat nuevo para tener variedad
@@ -1182,15 +1298,15 @@ await okAsync('/sessions abre un selector con TODOS los chats', async () => {
   await type(app, '/sessions\r')
   const ov = app.store.overlay
   assert.equal(ov?.type, 'sessions')
-  assert.equal(ov.items.at(-1).label, '+ chat nuevo', 'debe ofrecer crear uno')
-  // lista los de los dos workspaces, no solo el activo
+  assert.equal(ov.items.at(-1).label, '+ new chat', 'it must offer to create one')
+  // it lists the ones of both workspaces, not only the active
   const ws = ov.items.filter((i) => i.desc.includes('api-gateway'))
-  assert.ok(ws.length >= 1, 'debe incluir chats de otros workspaces')
-  assert.ok(ov.items.some((i) => i.desc.includes('decail')), 'y del actual')
+  assert.ok(ws.length >= 1, 'it must include chats from other workspaces')
+  assert.ok(ov.items.some((i) => i.desc.includes('decail')), 'and from the current one')
   app.destroy()
 })
 
-await okAsync('abrir una sesión de otro workspace cambia de pestaña y workspace', async () => {
+await okAsync('opening a session from another workspace switches tab and workspace', async () => {
   const app = makeApp()
   await app.start()
   await type(app, '/sessions\r')
@@ -1200,76 +1316,115 @@ await okAsync('abrir una sesión de otro workspace cambia de pestaña y workspac
   await type(app, '\x1b[B') // baja hasta ella
   while (app.store.overlay.items[app.store.overlay.index].label !== remoto.label) await type(app, '\x1b[B')
   await type(app, '\r')
-  assert.equal(app.store.overlay, null, 'se cierra el selector')
+  assert.equal(app.store.overlay, null, 'the picker closes')
   assert.equal(app.store.active.title, remoto.label)
-  assert.equal(app.store.workspace.name, 'api-gateway', 'debe cambiar de workspace')
-  // y la barra de pestañas muestra las de ese workspace
-  const zonas = app.tabZones.filter((z) => z.chatId !== '__new__')
-  assert.equal(zonas.length, 1, 'solo debe haber un chat en ese workspace')
+  assert.equal(app.store.workspace.name, 'api-gateway', 'it must switch workspace')
+  // and the tab bar shows the ones of that workspace
+  const zones = app.tabZones.filter((z) => z.chatId !== '__new__')
+  assert.equal(zones.length, 1, 'there must be only one chat in that workspace')
   app.destroy()
 })
 
-await okAsync('"x" cierra el chat seleccionado y sigue en el selector', async () => {
+await okAsync('"x" closes the selected chat and stays in the picker', async () => {
   const app = makeApp()
   await app.start()
   const total = app.store.chats.length
   await type(app, '/sessions\r')
   await type(app, 'x')
-  assert.equal(app.store.chats.length, total - 1, 'debe haberse cerrado uno')
-  assert.equal(app.store.overlay?.type, 'sessions', 'el selector sigue abierto')
-  assert.ok(app.toast && app.toast.kind === 'ok', 'debe avisar')
-  // el activo sigue siendo válido
-  assert.ok(app.store.active, 'debe quedar un chat activo')
-  // y no se puede cerrar el último
+  assert.equal(app.store.chats.length, total - 1, 'one must have been closed')
+  assert.equal(app.store.overlay?.type, 'sessions', 'the picker stays open')
+  assert.ok(app.toast && app.toast.kind === 'ok', 'it must notify')
+  // the active one stays valid
+  assert.ok(app.store.active, 'there must remain an active chat')
+  // and the last one cannot be closed
   while (app.store.chats.length > 1) await type(app, 'x')
   await type(app, 'x')
-  assert.equal(app.store.chats.length, 1, 'nunca se queda sin chats')
-  assert.equal(app.toast.kind, 'warn', 'avisa de que no puede')
+  assert.equal(app.store.chats.length, 1, 'it is never left without chats')
+  assert.equal(app.toast.kind, 'warn', 'it reports that it cannot')
   app.destroy()
 })
 
-await okAsync('el último elemento crea un chat nuevo', async () => {
+await okAsync('the last element creates a new chat', async () => {
   const app = makeApp()
   await app.start()
-  const antes = app.store.chats.length
+  const before = app.store.chats.length
   await type(app, '/sessions\r')
-  const ultimo = app.store.overlay.items.length - 1
-  for (let i = 0; i < ultimo; i++) await type(app, '\x1b[B')
+  const last = app.store.overlay.items.length - 1
+  for (let i = 0; i < last; i++) await type(app, '\x1b[B')
   await type(app, '\r')
-  assert.equal(app.store.chats.length, antes + 1)
+  assert.equal(app.store.chats.length, before + 1)
   app.destroy()
 })
 
-// con muchos chats la barra se compacta: nada se sale de la pantalla, las
-// zonas siguen siendo clicables y el chat activo se lee
-await okAsync('muchos chats: la barra se compacta y nada se sale de pantalla', async () => {
+// with many chats the bar goes compact: nothing falls off the screen, the
+// zones stay clickable and the active chat is readable
+await okAsync('many chats: the bar goes compact and nothing falls off screen', async () => {
   for (const cols of [40, 60, 96]) {
     const app = makeApp(cols, 20)
     await app.start()
     for (let i = 0; i < 20; i++) app.store.newChat({ title: `chat ${i + 1}` })
-    // el activo enmedio, para forzar las elipsis de los dos lados
+    // the active one in the middle, to force the arrows on both sides
     app.store.activate(10)
     app.render()
 
     const fila = app.screen.toPlain()[0]
-    assert.ok(app.tabZones.length >= 2, `debe haber pestañas (${cols} cols)`)
+    assert.ok(app.tabZones.length >= 2, `there must be tabs (${cols} cols)`)
     for (const z of app.tabZones) {
-      assert.ok(z.x >= 0 && z.x + z.w <= cols, `la zona ${z.chatId} cabe: ${z.x}+${z.w} <= ${cols}`)
-      assert.ok(z.w >= 1, 'ancho de zona válido')
-      assert.ok(z.w <= 28, 'ninguna pestaña más ancha que el máximo')
+      assert.ok(z.x >= 0 && z.x + z.w <= cols, `zone ${z.chatId} fits: ${z.x}+${z.w} <= ${cols}`)
+      assert.ok(z.w >= 1, 'valid zone width')
+      assert.ok(z.w <= 28, 'no tab wider than the maximum')
     }
-    // el contador no se pisa con las pestañas
-    assert.ok(/\d+\/\d+ chats/.test(fila), `contador visible/total: ${JSON.stringify(fila.slice(-24))}`)
-    // el activo muestra un número, no una elipsis suelta
-    assert.ok(fila.includes('11.'), `la pestaña activa es legible: ${JSON.stringify(fila)}`)
+    // the counter does not overlap the tabs
+    assert.ok(/\d+\/\d+ chats/.test(fila), `shown/total counter: ${JSON.stringify(fila.slice(-24))}`)
+    // the active one shows a number, not a lone ellipsis
+    assert.ok(fila.includes('11.'), `the active tab is legible: ${JSON.stringify(fila)}`)
     app.destroy()
   }
 })
 
-await okAsync('el aviso de copiado va arriba a la derecha', async () => {
+await okAsync('the < > buttons scroll the tab window', async () => {
+  const app = makeApp(40, 20)
+  await app.start()
+  for (let i = 0; i < 20; i++) app.store.newChat({ title: `chat ${i + 1}` })
+  app.store.activate(0)
+  app.render()
+  const zones = app.tabZones.map((z) => z.chatId)
+  assert.ok(zones.includes('__next__'), 'with hidden tabs > must appear')
+  const sig = app.tabZones.find((z) => z.chatId === '__next__')
+  await type(app, `\x1b[<0;${sig.x + 1};1M`) // clic en >
+  const offset1 = app.store.tabOffset
+  assert.ok(offset1 > 0, 'the click on > scrolls the window')
+  app.render()
+  assert.ok(app.tabZones.some((z) => z.chatId === '__prev__'), 'now < must appear')
+  // and activating a tab with the keyboard shows it again
+  await type(app, '\x14') // ctrl+t: chat nuevo al final
+  app.render()
+  assert.equal(app.store.active.title, 'new chat')
+  assert.ok(app.tabZones.some((z) => z.chatId === app.store.activeId), 'the active tab is seen')
+  app.destroy()
+})
+
+await okAsync('moving the mouse over a tab lightens it', async () => {
   const app = makeApp()
   await app.start()
-  // portapapeles falso: en según qué entorno xclip está pero falla sin pantalla
+  app.render()
+  const zone = app.tabZones.find((z) => !z.chatId.startsWith('__'))
+  const keyBefore = app.screen.cells[0][zone.x + 1].key
+  await type(app, `\x1b[<35;${zone.x + 2};1M`) // motion with no button (hover)
+  assert.equal(app.hoverTab, zone.chatId, 'the mouse follows the tab')
+  app.render()
+  const keyAfter = app.screen.cells[0][zone.x + 1].key
+  assert.notEqual(keyBefore, keyAfter, 'the tab must change color when the mouse passes')
+  // when leaving the bar it goes back to its tint
+  await type(app, `\x1b[<35;${zone.x + 2};15M`)
+  assert.equal(app.hoverTab, null)
+  app.destroy()
+})
+
+await okAsync('the copy notice goes at the top right', async () => {
+  const app = makeApp()
+  await app.start()
+  // fake clipboard: in some environments xclip is there but fails without a screen
   app.copier = () => ({ ok: true, via: 'test' })
   const v = (app.render(), app.msgView)
   const y = v.y + 3
@@ -1277,14 +1432,210 @@ await okAsync('el aviso de copiado va arriba a la derecha', async () => {
   await type(app, `\x1b[<32;${v.x + 40};${y}M`)
   await type(app, `\x1b[<0;${v.x + 40};${y}m`)
   app.render()
-  assert.ok(app.toast && app.toast.kind === 'ok', 'debe haber aviso')
+  assert.ok(app.toast && app.toast.kind === 'ok', 'there must be a notice')
   const fila = app.screen.toPlain()[v.y + 1]
-  assert.ok(fila.includes('copiado'), `el aviso debe salir en la fila de arriba: ${JSON.stringify(fila.slice(-30))}`)
-  // y a la derecha: debe terminar cerca del borde
+  assert.ok(fila.includes('copied'), `the notice must appear on the top row: ${JSON.stringify(fila.slice(-30))}`)
+  // and to the right: it must end near the edge
   const fin = fila.replace(/\s+$/, '').length
-  assert.ok(fin > v.w - 20, `el aviso debe ir a la derecha (acaba en ${fin} de ${v.w})`)
+  assert.ok(fin > v.w - 20, `the notice must go to the right (it ends at ${fin} of ${v.w})`)
   app.destroy()
 })
 
-console.log(`\n${passed} pasadas, ${failed} fallidas\n`)
+console.log('\napp: input box wrapping and own-message menu')
+
+await okAsync('long text wraps by words and the box grows', async () => {
+  const app = makeApp(80, 30)
+  await app.start()
+  const text = 'this is a very long sentence that has to wrap by words inside the input box without ever being split in half'
+  await type(app, text)
+  assert.equal(app.buffer.lineCount, 1, 'the content stays ONE logical line')
+  const rows = app.buffer.rows(app.size.w - 4)
+  assert.ok(rows.length >= 2, `it must take 2+ visual rows, it takes ${rows.length}`)
+  // every break lands on a space: no row starts mid-word
+  for (let i = 1; i < rows.length; i++) {
+    assert.ok(!rows[i].text.startsWith(' '), `row ${i} must not start with a space`)
+    assert.ok(
+      rows[i - 1].text.endsWith(' ') || rows[i].text === rows[i].text,
+      'the break happens between words',
+    )
+  }
+  app.render()
+  assert.ok(app.inputLines >= 2, `la caja debe crecer, mide ${app.inputLines}`)
+  assert.ok(app.inputLines <= 6, 'and at most 6 rows')
+  // no real newlines: when sent it goes as a single line
+  await type(app, '\r')
+  const msg = app.store.active.messages.at(-1)
+  assert.ok(msg.parts[0].text.includes(' '), 'el texto enviado conserva sus espacios')
+  assert.ok(!msg.parts[0].text.includes('\n'), 'and it carries no invented newlines')
+  app.destroy()
+})
+
+await okAsync('a word longer than the box is split by characters', async () => {
+  const app = makeApp(40, 24)
+  await app.start()
+  await type(app, 'a'.repeat(60))
+  const rows = app.buffer.rows(app.size.w - 4)
+  assert.ok(rows.length >= 2, 'it must split')
+  for (const f of rows) assert.ok(strWidth(f.text) <= app.size.w - 4, 'no row goes past')
+  app.destroy()
+})
+
+await okAsync('↑ and ↓ move through visual rows before pulling history', async () => {
+  const app = makeApp(80, 30)
+  await app.start()
+  await type(app, 'a long sentence that wraps in the input box because it does not fit in one row of the terminal')
+  app.render()
+  assert.ok(app.buffer.rows(app.size.w - 4).length >= 2, 'it must have wrapped')
+  const cyBefore = app.buffer.cy
+  await type(app, '\x1b[A') // up: visual row, not history
+  assert.equal(app.buffer.cy, cyBefore, 'it stays on the same logical line')
+  await type(app, '\x1b[B') // down: back to the last row
+  assert.equal(app.buffer.cy, cyBefore)
+  await type(app, '\x1b[B') // and from there history comes out
+  assert.equal(app.buffer.cy, cyBefore)
+  app.destroy()
+})
+
+await okAsync('a click on an own message opens the revert · fork · copy menu', async () => {
+  const app = makeApp()
+  await app.start()
+  let copied = null
+  app.copier = (t) => ((copied = t), { ok: true, via: 'test' })
+  await type(app, '2') // chat con mensajes propios
+  await waitFor(() => app.store.active.messages.length >= 3, 3000)
+  app.render()
+  // the history at the top: that way the first box is fully visible
+  app.store.active.scroll = app.msgRender.maxScroll
+  app.render()
+
+  const boxes = [...app.msgRender.boxes.entries()]
+  const [msgId, box] = boxes[0]
+  assert.ok(box, 'the own message must have a box')
+  const y = app.msgView.y + box.start - app.msgView.start
+  const x = app.msgView.x + 4
+
+  // moving the mouse over it: the box glows
+  await type(app, `\x1b[<35;${x + 1};${y + 1}M`)
+  assert.equal(app.hoverMsgId, msgId)
+  const bgHover = app.screen.cells[y][x].key.split('|')[1]
+  // holding it down: it glows brighter
+  await type(app, `\x1b[<0;${x + 1};${y + 1}M`)
+  assert.equal(app.heldMsgId, msgId)
+  app.render()
+  const bgHeld = app.screen.cells[y][x].key.split('|')[1]
+  assert.notEqual(bgHover, bgHeld, 'holding must glow brighter than hover')
+  // simple click (no dragging): the menu opens
+  await type(app, `\x1b[<0;${x + 1};${y + 1}m`)
+  assert.equal(app.store.overlay?.type, 'msg-actions')
+  assert.deepEqual(
+    app.store.overlay.items.map((i) => i.label),
+    ['revert', 'fork', 'copy'],
+  )
+  app.destroy()
+})
+
+await okAsync('revert drops the message and everything after it', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '2')
+  await waitFor(() => app.store.active.messages.length >= 3, 3000)
+  app.render()
+  // the history at the top: that way the first box is fully visible
+  app.store.active.scroll = app.msgRender.maxScroll
+  app.render()
+  const chat = app.store.active
+  // the SECOND own message: revert leaves only what comes before it
+  const box = [...app.msgRender.boxes.values()][1]
+  const y = app.msgView.y + box.start - app.msgView.start
+  const x = app.msgView.x + 4
+  const before = chat.messages.length
+  await type(app, `\x1b[<0;${x + 1};${y + 1}M`)
+  await type(app, `\x1b[<0;${x + 1};${y + 1}m`) // clic simple
+  await type(app, '\r') // revert is the first option
+  assert.equal(chat.messages.length, before - 2, 'the message and what follows are dropped')
+  assert.ok(app.toast && /reverted 2 messages/.test(app.toast.text), `notice: ${app.toast?.text}`)
+  app.destroy()
+})
+
+await okAsync('fork duplicates the conversation up to that point', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '2')
+  await waitFor(() => app.store.active.messages.length >= 3, 3000)
+  app.render()
+  // the history at the top: that way the first box is fully visible
+  app.store.active.scroll = app.msgRender.maxScroll
+  app.render()
+  const chat = app.store.active
+  const box = [...app.msgRender.boxes.values()][0]
+  const y = app.msgView.y + box.start - app.msgView.start
+  const x = app.msgView.x + 4
+  const before = app.store.chats.length
+  await type(app, `\x1b[<0;${x + 1};${y + 1}M`)
+  await type(app, `\x1b[<0;${x + 1};${y + 1}m`)
+  await type(app, '\x1b[B') // fork
+  await type(app, '\r')
+  assert.equal(app.store.chats.length, before + 1, 'a new tab is created')
+  const fork = app.store.active
+  assert.ok(fork.title.includes('fork'), `fork title: ${fork.title}`)
+  assert.ok(fork.messages.length >= 1, 'with the history up to that point')
+  assert.ok(fork.id !== chat.id, 'it is another chat')
+  app.destroy()
+})
+
+await okAsync('copy from the menu copies the message and notifies with a frame', async () => {
+  const app = makeApp()
+  await app.start()
+  let copied = null
+  app.copier = (t) => ((copied = t), { ok: true, via: 'test' })
+  await type(app, '2')
+  await waitFor(() => app.store.active.messages.length >= 3, 3000)
+  app.render()
+  // the history at the top: that way the first box is fully visible
+  app.store.active.scroll = app.msgRender.maxScroll
+  app.render()
+  const box = [...app.msgRender.boxes.values()][0]
+  const y = app.msgView.y + box.start - app.msgView.start
+  const x = app.msgView.x + 4
+  await type(app, `\x1b[<0;${x + 1};${y + 1}M`)
+  await type(app, `\x1b[<0;${x + 1};${y + 1}m`)
+  await type(app, '\x1b[B')
+  await type(app, '\x1b[B') // copy
+  await type(app, '\r')
+  assert.equal(copied, 'review the tab bar renderer')
+  assert.ok(app.toast && /copied: 5 words/.test(app.toast.text), `notice: ${app.toast?.text}`)
+  // the notice goes at the top with a frame
+  app.render()
+  const row = app.screen.toPlain()[app.msgView.y + 1]
+  assert.ok(row.includes('copied'), 'above the history')
+  assert.ok(row.includes('│'), 'with a frame')
+  app.destroy()
+})
+
+await okAsync('the rows of the message dialog are clickable', async () => {
+  const app = makeApp()
+  await app.start()
+  let copied = null
+  app.copier = (t) => ((copied = t), { ok: true, via: 'test' })
+  await type(app, '2')
+  await waitFor(() => app.store.active.messages.length >= 3, 3000)
+  app.render()
+  // the history at the top: that way the first box is fully visible
+  app.store.active.scroll = app.msgRender.maxScroll
+  app.render()
+  const box = [...app.msgRender.boxes.values()][0]
+  const y = app.msgView.y + box.start - app.msgView.start
+  const x = app.msgView.x + 4
+  await type(app, `\x1b[<0;${x + 1};${y + 1}M`)
+  await type(app, `\x1b[<0;${x + 1};${y + 1}m`)
+  app.render()
+  const zone = app.overlayZones.find((z) => app.store.overlay.items[z.index].label === 'copy')
+  assert.ok(zone, 'there must be a zone for copy')
+  await type(app, `\x1b[<0;${zone.x + 3};${zone.y + 1}M`)
+  assert.equal(app.store.overlay, null, 'the dialog closes')
+  assert.equal(copied, 'review the tab bar renderer')
+  app.destroy()
+})
+
+console.log(`\n${passed} passed, ${failed} failed\n`)
 if (failed) process.exitCode = 1

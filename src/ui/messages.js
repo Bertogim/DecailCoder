@@ -1,25 +1,25 @@
 // ---------------------------------------------------------------------------
-// messages.js — render del historial de un chat
-//   · markdown ligero (negrita, código, listas, citas, bloques ```)
-//   · mensajes de usuario en caja redondeada
-//   · llamadas a herramientas y diff
-//   · scroll y barra lateral
+// messages.js — renders the history of a chat
+//   · light markdown (bold, code, lists, quotes, ``` blocks)
+//   · user messages in a rounded box
+//   · tool calls and diff
+//   · scroll and side bar
 // ---------------------------------------------------------------------------
 
 import { wrapWords, truncate, strWidth, padRight } from '../core/text.js'
-import { BOX } from '../core/ansi.js'
+import { BOX, mixHex, lighten } from '../core/ansi.js'
 import { fmtTime } from '../state/chat.js'
 
-/** Segmento: [texto, estilo] */
+/** Segment: [text, style] */
 const S = (text, style) => [text, style]
 
 // ---------------------------------------------------------------------------
-// Markdown inline
+// Inline markdown
 // ---------------------------------------------------------------------------
 
 const INLINE_RE = /(\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_|`[^`\n]+`|~~[^~\n]+~~)/g
 
-/** Convierte texto con markdown inline en segmentos con estilo */
+/** Converts text with inline markdown into styled segments */
 export function mdInline(text, t, baseStyle, extra = {}) {
   const out = []
   const strong = { ...baseStyle, fg: t.msgAssistant.strong, bold: true }
@@ -47,16 +47,16 @@ export function mdInline(text, t, baseStyle, extra = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// Bloques markdown -> líneas de segmentos
+// Markdown blocks -> lines of segments
 // ---------------------------------------------------------------------------
 
 /**
- * Convierte un texto (multi-línea) en líneas de segmentos ya envueltas.
+ * Converts a (multi-line) text into wrapped lines of segments.
  * @param {string} text
- * @param {object} t tema
- * @param {number} width ancho útil
- * @param {object} baseStyle estilo base del texto
- * @param {number} indent espacios a la izquierda
+ * @param {object} t theme
+ * @param {number} width usable width
+ * @param {object} baseStyle base text style
+ * @param {number} indent spaces to the left
  * @returns {Array<Array<[string,object]>>}
  */
 export function mdBlocks(text, t, width, baseStyle, indent = 0) {
@@ -68,7 +68,7 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
   while (i < src.length) {
     const raw = src[i]
 
-    // --- bloque de código ------------------------------------------------
+    // --- code block -------------------------------------------------------
     if (/^\s*```/.test(raw)) {
       const lang = raw.replace(/^\s*```/, '').trim()
       const body = []
@@ -77,8 +77,8 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
       i++ // cierra
 
       const inner = Math.max(4, width - indent - 4)
-      const title = lang ? ` ${lang} ` : ' code '
-      const top = BOX.rounded.tl + title + BOX.rounded.h.repeat(Math.max(0, inner - strWidth(title))) + BOX.rounded.tr
+      const caption = lang ? ` ${lang} ` : ' code '
+      const top = BOX.rounded.tl + caption + BOX.rounded.h.repeat(Math.max(0, inner - strWidth(caption))) + BOX.rounded.tr
       lines.push([S(pad + top, { ...baseStyle, fg: t.code.border })])
       for (const codeLine of body) {
         const clipped = truncate(codeLine, inner - 2)
@@ -111,8 +111,8 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
     if (/^\s*>\s?/.test(raw)) {
       const content = raw.replace(/^\s*>\s?/, '')
       const style = { ...baseStyle, fg: t.base.dim, italic: true }
-      const barra = indent // la barra va justo tras la sangría del bloque
-      for (const l of mdInlineWrapped(content, t, width, style, barra)) {
+      const bar = indent // the bar goes right after the block indent
+      for (const l of mdInlineWrapped(content, t, width, style, bar)) {
         l.splice(1, 0, S('▌ ', { fg: t.msgAssistant.bar }))
         lines.push(l)
       }
@@ -126,8 +126,8 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
     if (li || ol) {
       const marker = li ? t.glyphs.bullet + ' ' : ol[2] + '. '
       const content = li ? li[3] : ol[3]
-      // la sangría colgante debe medir lo mismo que el marcador, para que la
-      // continuación caiga justo bajo la primera palabra
+      // the hanging indent must measure the same as the marker, so the
+      // continuation falls right under the first word
       const hang = strWidth(marker)
       const wrapped = wrapWords(content, Math.max(4, width - indent - hang))
       for (let k = 0; k < wrapped.length; k++) {
@@ -139,7 +139,7 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
       continue
     }
 
-    // --- tabla simple | a | b | -------------------------------------------
+    // --- simple table | a | b | --------------------------------------------
     if (raw.includes('|') && raw.trim().startsWith('|')) {
       const cells = raw.split('|').map((c) => c.trim()).filter(Boolean)
       const style = { ...baseStyle, fg: t.toolOutput.fg }
@@ -152,7 +152,7 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
       continue
     }
 
-    // --- párrafo ---------------------------------------------------------
+    // --- paragraph --------------------------------------------------------
     if (raw.trim() === '') {
       lines.push([])
       i++
@@ -166,48 +166,48 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
 }
 
 /**
- * Envuelve texto con markdown inline. La sangría se aplica a **todas** las
- * líneas, no solo a la primera: así el texto continúa alineado donde empezó.
- * @param {string} raw texto sin sangría
- * @param {number} width ancho total de la línea
- * @param {number} indent sangría repetida en cada línea
+ * Wraps text with inline markdown. The indent applies to **all** lines, not
+ * only the first: that way the text stays aligned where it started.
+ * @param {string} raw text without indent
+ * @param {number} width total width of the line
+ * @param {number} indent indent repeated on every line
  */
 function mdInlineWrapped(raw, t, width, baseStyle, indent = 0) {
   const pad = ' '.repeat(indent)
   const avail = Math.max(4, width - indent)
 
-  // cabe entera: una sola línea con la sangría delante
+  // it fits whole: a single line with the indent in front
   if (strWidth(raw) <= avail) {
     return [[S(pad, baseStyle), ...mdInline(raw, t, baseStyle)]]
   }
 
-  // se envuelve palabra a palabra, reconstruyendo los estilos por palabra
+  // it wraps word by word, rebuilding the styles per word
   const words = raw.split(/(\s+)/)
   const lines = []
   let cur = []
   let curW = 0
-  let hueco = '' // espacios pendientes, solo se añaden si la palabra cabe
+  let gap = '' // pending spaces, only added when the word fits
 
-  const cerrar = () => {
+  const close = () => {
     lines.push(cur)
     cur = []
     curW = 0
-    hueco = ''
+    gap = ''
   }
 
   for (const word of words) {
     if (!word) continue
     if (word.trim() === '') {
-      if (curW > 0) hueco += word
+      if (curW > 0) gap += word
       continue
     }
     const w = strWidth(word)
-    const sep = hueco ? strWidth(hueco) : 0
-    if (curW > 0 && curW + sep + w > avail) cerrar()
-    if (hueco) {
-      cur.push(S(hueco, baseStyle))
-      curW += strWidth(hueco)
-      hueco = ''
+    const sep = gap ? strWidth(gap) : 0
+    if (curW > 0 && curW + sep + w > avail) close()
+    if (gap) {
+      cur.push(S(gap, baseStyle))
+      curW += strWidth(gap)
+      gap = ''
     }
     for (const [txt, st] of mdInline(word, t, baseStyle)) cur.push(S(txt, st))
     curW += w
@@ -215,45 +215,56 @@ function mdInlineWrapped(raw, t, width, baseStyle, indent = 0) {
   if (cur.length) lines.push(cur)
   if (!lines.length) lines.push([])
 
-  // cada línea sale con su sangría
+  // every line comes out with its indent
   return lines.map((l) => [S(pad, baseStyle), ...l])
 }
 
 // ---------------------------------------------------------------------------
-// Mensajes -> líneas
+// Messages -> lines
 // ---------------------------------------------------------------------------
 
-function renderUserMessage(msg, t, width) {
+/**
+ * Box of the user message. `glow`: 0 = normal, 1 = the mouse passes over it
+ * (it lightens), 2 = it is being held down (bright).
+ */
+function renderUserMessage(msg, t, width, glow = 0) {
   const inner = Math.max(8, width)
   const bodyW = inner - 4
   const text = msg.parts.map((p) => p.text).join('\n')
   const lines = mdBlocks(text, t, bodyW, { fg: t.msgUser.fg }, 0)
   const title = t.glyphs.user
   const time = fmtTime(msg.time)
-  // ╭ + ─ + titulo + relleno + hora + espacio + ─ + ╯  == inner exactos
+
+  // glow when the mouse passes over it or while the box is held
+  const boxBg =
+    glow >= 2 ? mixHex(t.msgUser.bg, '#ffffff', 0.14) : glow === 1 ? mixHex(t.msgUser.bg, '#ffffff', 0.07) : t.msgUser.bg
+  const boxBorder =
+    glow >= 2 ? lighten(t.msgUser.border, 0.55) : glow === 1 ? lighten(t.msgUser.border, 0.3) : t.msgUser.border
+
+  // ╭ + ─ + title + relleno + hora + espacio + ─ + ╯  == inner exactos
   const topFill = Math.max(0, inner - strWidth(title) - strWidth(time) - 5)
   const out = []
   out.push([
-    S(BOX.rounded.tl + BOX.rounded.h, { fg: t.msgUser.border, bg: t.msgUser.bg }),
-    S(title, { fg: t.msgUser.title, bg: t.msgUser.bg, bold: true }),
-    S(BOX.rounded.h.repeat(topFill), { fg: t.msgUser.border, bg: t.msgUser.bg }),
-    S(time, { fg: t.msgTool.meta, bg: t.msgUser.bg }),
-    S(' ' + BOX.rounded.h, { fg: t.msgUser.border, bg: t.msgUser.bg }),
-    S(BOX.rounded.tr, { fg: t.msgUser.border, bg: t.msgUser.bg }),
+    S(BOX.rounded.tl + BOX.rounded.h, { fg: boxBorder, bg: boxBg }),
+    S(title, { fg: t.msgUser.title, bg: boxBg, bold: true }),
+    S(BOX.rounded.h.repeat(topFill), { fg: boxBorder, bg: boxBg }),
+    S(time, { fg: t.msgTool.meta, bg: boxBg }),
+    S(' ' + BOX.rounded.h, { fg: boxBorder, bg: boxBg }),
+    S(BOX.rounded.tr, { fg: boxBorder, bg: boxBg }),
   ])
   for (const line of lines) {
     const segs = [
-      S(BOX.rounded.v, { fg: t.msgUser.border, bg: t.msgUser.bg }),
-      S(' ', { bg: t.msgUser.bg }),
+      S(BOX.rounded.v, { fg: boxBorder, bg: boxBg }),
+      S(' ', { bg: boxBg }),
     ]
-    for (const [txt, st] of line) segs.push(S(txt, { ...st, bg: t.msgUser.bg }))
+    for (const [txt, st] of line) segs.push(S(txt, { ...st, bg: boxBg }))
     const used = lineSegWidth(line)
-    segs.push(S(' '.repeat(Math.max(0, bodyW - used)) + ' ', { bg: t.msgUser.bg }))
-    segs.push(S(BOX.rounded.v, { fg: t.msgUser.border, bg: t.msgUser.bg }))
+    segs.push(S(' '.repeat(Math.max(0, bodyW - used)) + ' ', { bg: boxBg }))
+    segs.push(S(BOX.rounded.v, { fg: boxBorder, bg: boxBg }))
     out.push(segs)
   }
   out.push([
-    S(BOX.rounded.bl + BOX.rounded.h.repeat(inner - 2) + BOX.rounded.br, { fg: t.msgUser.border, bg: t.msgUser.bg }),
+    S(BOX.rounded.bl + BOX.rounded.h.repeat(inner - 2) + BOX.rounded.br, { fg: boxBorder, bg: boxBg }),
   ])
   out.push([])
   return out
@@ -267,7 +278,7 @@ function lineSegWidth(segs) {
 
 function renderAssistantMessage(msg, t, width, chat) {
   const base = { fg: t.msgAssistant.fg }
-  // cada mensaje se dibuja con el agente y el modelo que tenía al generarse
+  // every message is drawn with the agent and model it had when generated
   const agent = msg.agent || chat?.agent || 'build'
   const model = msg.model || chat?.model || 'decail-1'
   const out = []
@@ -351,7 +362,7 @@ function renderTool(part, t, width, base) {
       out.push([
         S('    ' + t.glyphs.arrow + ' ', { fg: t.msgTool.meta }),
         S(preview, { fg: t.msgTool.meta, dim: true }),
-        S(outLines.length > 1 ? `  (${outLines.length - 1} más · o para expandir)` : '', { fg: t.msgTool.meta, dim: true }),
+        S(outLines.length > 1 ? `  (${outLines.length - 1} more · o to expand)` : '', { fg: t.msgTool.meta, dim: true }),
       ])
     }
   }
@@ -392,20 +403,28 @@ function renderSystemMessage(msg, t, width) {
   }))
 }
 
-/** Marca una línea como seleccionada (para el highlight) */
+/** Marks a line as selected (for the highlight) */
 function markSelection(line, msgId) {
   return { segs: line, msgId }
 }
 
 // ---------------------------------------------------------------------------
-// Construcción completa del buffer de líneas de un chat
+// Full construction of the line buffer of a chat
 // ---------------------------------------------------------------------------
 
-export function buildChatLines(chat, t, width) {
+/**
+ * @param {object} [glow] {msgId, level} recuadro de usuario que brilla (0-2)
+ */
+export function buildChatLines(chat, t, width, glow = null) {
   const out = []
   for (const msg of chat.messages) {
     if (msg.role === 'user') {
-      for (const l of renderUserMessage(msg, t, width - 2)) out.push({ segs: l, msgId: msg.id })
+      const level = glow && glow.msgId === msg.id ? glow.level : 0
+      const inner = Math.max(8, width - 2)
+      const startIdx = out.length
+      for (const l of renderUserMessage(msg, t, width - 2, level)) out.push({ segs: l, msgId: msg.id })
+      // box area (columns relative to the start of the drawn line)
+      for (let i = startIdx; i < out.length; i++) out[i].box = { x0: 0, x1: inner - 1 }
     } else if (msg.role === 'assistant') {
       for (const l of renderAssistantMessage(msg, t, width, chat)) out.push(l)
     } else {
@@ -420,10 +439,12 @@ export function buildChatLines(chat, t, width) {
 // ---------------------------------------------------------------------------
 
 /**
- * Dibuja el área de mensajes con scroll, selección de texto y barra arrastrable.
- * @returns {{lines:Array, view:{x,y,w,h,start,end}, maxScroll:number}}
+ * Draws the message area with scroll, text selection and a draggable bar.
+ * @param {object} [extra] {hoverMsgId, heldMsgId} user box under the mouse
+ *   (hover) or held down (held, it glows brighter)
+ * @returns {{lines:Array, view:{x,y,w,h,start,end}, maxScroll:number, boxes:Map}}
  */
-export function renderMessages(screen, t, rect, chat) {
+export function renderMessages(screen, t, rect, chat, extra = {}) {
   const { x, y, w, h } = rect
   const textW = Math.max(10, w - 2 - 1) // 1 col de margen + 1 de scrollbar
 
@@ -432,12 +453,26 @@ export function renderMessages(screen, t, rect, chat) {
   if (!chat || !chat.messages.length) {
     const hint = '  ⌁ sin mensajes — escribe algo abajo para empezar'
     screen.text(x, y + Math.floor(h / 2), hint, { fg: t.base.dim }, textW)
-    return { lines: [], view, maxScroll: 0 }
+    return { lines: [], view, maxScroll: 0, boxes: new Map() }
   }
 
-  const all = buildChatLines(chat, t, textW)
+  // user box under the mouse: 2 = held (bright), 1 = hover
+  const glowId = extra.heldMsgId || extra.hoverMsgId || null
+  const glow = glowId ? { msgId: glowId, level: extra.heldMsgId ? 2 : 1 } : null
+
+  const all = buildChatLines(chat, t, textW, glow)
   for (const line of all) {
     line.plain = line.segs.map((s) => s[0]).join('')
+  }
+
+  // boxes of the user messages: for the mouse (glow and click)
+  const boxes = new Map()
+  for (let i = 0; i < all.length; i++) {
+    if (!all[i].box) continue
+    const id = all[i].msgId
+    const prev = boxes.get(id)
+    if (prev) prev.end = i
+    else boxes.set(id, { start: i, end: i, x0: all[i].box.x0, x1: all[i].box.x1 })
   }
 
   const total = all.length
@@ -469,7 +504,7 @@ export function renderMessages(screen, t, rect, chat) {
       screen.fill(col, rowY, x + 1 + textW - col, 1, { bg: t.selection.bg })
     }
 
-    // --- texto seleccionado con el ratón -----------------------------------
+    // --- text selected with the mouse --------------------------------------
     if (sel && abs >= sel.startLine && abs <= sel.endLine) {
       const from = abs === sel.startLine ? sel.startCol : 0
       const to = abs === sel.endLine ? Math.min(sel.endCol, line.plain.length) : line.plain.length
@@ -485,20 +520,20 @@ export function renderMessages(screen, t, rect, chat) {
     }
   }
 
-  // --- barra de scroll (toda la columna es clicable y arrastrable) ---------
+  // --- scroll bar (the whole column is clickable and draggable) ------------
   const sx = x + w - 1
   if (total > h) {
     const thumbH = Math.max(1, Math.round((h * h) / total))
-    // scroll = 0 estamos AL FINAL del historial -> el pulgado va abajo
+    // scroll = 0 we are AT THE END of the history -> the thumb goes down
     const pos = Math.round(((maxScroll - chat.scroll) / maxScroll) * (h - thumbH))
     screen.fill(sx, y, 1, h, { bg: t.messages.scrollbar })
     screen.fill(sx, y + pos, 1, thumbH, { bg: t.messages.scrollbarThumb })
   }
 
-  return { lines: all, view, maxScroll }
+  return { lines: all, view, maxScroll, boxes }
 }
 
-/** Normaliza una selección {a:{line,col}, b:{line,col}} a rangos ordenados */
+/** Normalizes a selection {a:{line,col}, b:{line,col}} into ordered ranges */
 export function normalizeSelection(sel) {
   if (!sel || !sel.a || !sel.b) return null
   const a = sel.a
@@ -510,7 +545,7 @@ export function normalizeSelection(sel) {
   return { startLine: b.line, startCol: b.col, endLine: a.line, endCol: a.col }
 }
 
-/** Texto seleccionado de unas líneas ya construidas */
+/** Selected text from already built lines */
 export function selectedText(lines, sel) {
   const s = normalizeSelection(sel)
   if (!s) return ''
@@ -525,55 +560,105 @@ export function selectedText(lines, sel) {
   return out.join('\n')
 }
 
-/** Mueve la selección de mensaje hacia arriba/abajo */
+/** Moves the message selection up/down */
 export function moveSelection(chat, dir) {
   if (!chat.messages.length) return
   const ids = chat.messages.map((m) => m.id)
   let idx = ids.indexOf(chat.selectedId)
-  if (idx === -1) idx = ids.length - 1 // sin selección: empieza por el más reciente
+  if (idx === -1) idx = ids.length - 1 // no selection: start at the newest
   idx = Math.min(ids.length - 1, Math.max(0, idx + dir))
   chat.selectedId = ids[idx]
   chat.follow = false
 }
 // ---------------------------------------------------------------------------
-// Cola de mensajes (pendientes de enviar cuando la IA acabe)
+// Pending messages: guide (⏎ with the AI busy) and queue (^⏎)
+//
+//   · guide  (▸) → goes out as soon as a tool result lands, or when the AI ends
+//   · queued (◇) → waits for the AI to finish EVERYTHING, sent one by one
+//   · click on a row = "send now" (it goes out right away)
+//   · ⧉ turns on merge mode: several are marked and ✓ joins them into a single
+//     message, ✗ (or esc) cancels
 // ---------------------------------------------------------------------------
 
-/**
- * Dibuja los mensajes PENDIENTES (en cola) como un panel abajo del historial,
- * para que no se mezclen con lo ya enviado. A diferencia de los avisos
- * (toasts), que van arriba a la derecha y son de una línea, esto es una caja
- * con lista numerada.
- * @param {Array<{text:string}>} queue
- */
-export function renderQueued(screen, t, rect, queue, extra = {}) {
-  if (!queue || !queue.length) return
+/** Maximum rows the panel shows */
+const MAX_PENDING = 4
 
-  const visibles = queue.slice(-3) // como máximo 3, los más nuevos abajo
-  const anchos = visibles.map((q) => strWidth(q.text))
-  const boxW = Math.min(rect.w - 2, Math.max(16, Math.max(...anchos) + 10))
-  const boxH = visibles.length + 2
+/**
+ * Draws the pending panel at the bottom of the history.
+ * @param {Array<{text:string, kind:'hint'|'queued'}>} pending of the active chat
+ * @param {object} [opts] {mergeMode, mergeSel}
+ * @returns {Array<{kind:string, index?:number, x, y, w}>} clickable zones
+ */
+export function renderPending(screen, t, rect, pending, opts = {}) {
+  if (!pending || !pending.length) return []
+
+  const mergeMode = !!opts.mergeMode
+  const sel = opts.mergeSel || new Set()
+  const shown = pending.slice(-MAX_PENDING)
+  const firstIdx = pending.length - shown.length
+  const widths = shown.map((p) => strWidth(p.text))
+  const boxW = Math.min(rect.w - 2, Math.max(34, Math.max(...widths) + 18))
+  const boxH = shown.length + 3 // title + rows + hint
   const bx = rect.x + 1
-  // pegado abajo del área de mensajes
+  // glued to the bottom of the message area
   const by = rect.y + rect.h - boxH
 
   const bg = t.status.bg
   const border = { fg: t.msgTool.run, bg }
-  const titulo = ` pendientes (${queue.length}) `
+  const zones = []
 
   screen.fill(bx - 1, by - 1, boxW + 2, boxH + 1, { bg: t.base.bg })
   screen.fill(bx, by, boxW, boxH, { bg })
 
-  screen.text(bx, by, BOX.rounded.tl + titulo + BOX.rounded.h.repeat(Math.max(0, boxW - 2 - strWidth(titulo))) + BOX.rounded.tr, border, boxW)
-  for (let r = 0; r < visibles.length; r++) {
-    const fila = by + 1 + r
-    screen.text(bx, fila, BOX.rounded.v, border, 1)
-    screen.text(bx + boxW - 1, fila, BOX.rounded.v, border, 1)
-    // número de orden + flecha: nada de spinners, que parecen que se están
-    // ejecutando cuando están esperando
-    const orden = `${r + 1} ${t.glyphs.arrow} `
-    screen.text(bx + 2, fila, orden, { fg: t.msgTool.run, bg, bold: true }, strWidth(orden))
-    screen.text(bx + 2 + strWidth(orden), fila, truncate(visibles[r].text, boxW - 6 - strWidth(orden)), { fg: t.msgTool.args, bg }, Math.max(0, boxW - 4 - strWidth(orden)))
+  // --- title + merge button -----------------------------------------------
+  const title = ` pending (${pending.length}) `
+  const action = mergeMode ? ' ✓ ' : ' ⧉ '
+  const labelW = Math.max(0, boxW - 2 - strWidth(title) - strWidth(action))
+  screen.text(
+    bx,
+    by,
+    BOX.rounded.tl + title + BOX.rounded.h.repeat(labelW) + action + BOX.rounded.tr,
+    border,
+    boxW,
+  )
+  zones.push({
+    kind: mergeMode ? 'confirm' : 'merge',
+    x: bx + 1 + strWidth(title) + labelW,
+    y: by,
+    w: strWidth(action),
+  })
+
+  // --- rows ----------------------------------------------------------------
+  for (let r = 0; r < shown.length; r++) {
+    const item = shown[r]
+    const idx = firstIdx + r
+    const row = by + 1 + r
+    const isQueued = item.kind === 'queued'
+    const glyph = isQueued ? '◇' : '▸'
+    const picked = sel.has(idx)
+    screen.text(bx, row, BOX.rounded.v, border, 1)
+    screen.text(bx + boxW - 1, row, BOX.rounded.v, border, 1)
+    // order number + glyph: no spinners, they look like they are running
+    // when they are just waiting
+    const order = `${mergeMode ? (picked ? '☑' : '☐') + ' ' : ''}${idx + 1} ${glyph} `
+    screen.text(bx + 2, row, order, { fg: isQueued ? t.msgTool.run : t.status.accent, bg, bold: true }, strWidth(order))
+    const tag = (isQueued ? 'queued' : 'guide') + ' · '
+    screen.text(bx + 2 + strWidth(order), row, tag, { fg: t.msgTool.meta, bg }, strWidth(tag))
+    const tx = bx + 2 + strWidth(order) + strWidth(tag)
+    const tw = Math.max(0, boxW - (tx - bx) - 2)
+    screen.text(tx, row, truncate(item.text, tw), { fg: t.msgTool.args, bg }, tw)
+    zones.push({ kind: 'send', index: idx, x: bx + 1, y: row, w: boxW - 2 })
   }
-  screen.text(bx, by + boxH - 1, BOX.rounded.bl + BOX.rounded.h.repeat(boxW - 2) + BOX.rounded.br, border, boxW)
+
+  // --- hint (it goes over the bottom line of the box) ---------------------
+  const hintY = by + boxH - 1
+  screen.text(bx, hintY, BOX.rounded.bl + BOX.rounded.h.repeat(boxW - 2) + BOX.rounded.br, border, boxW)
+  if (mergeMode) {
+    screen.text(bx + 1, hintY, '✗', { fg: t.msgTool.err, bg, bold: true }, 1)
+    zones.push({ kind: 'cancel', x: bx + 1, y: hintY, w: 1 })
+  }
+  const hint = mergeMode ? ' merge selected · esc cancel ' : ' click = send now · ⧉ merge '
+  screen.text(bx + 2, hintY, hint, { fg: t.msgTool.meta, bg, dim: true }, Math.max(0, boxW - 3))
+
+  return zones
 }

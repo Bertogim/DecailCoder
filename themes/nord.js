@@ -1,4 +1,4 @@
-// Tema Nord — paleta fría y sobria
+// Nord theme — cool, sober palette
 import base from './decail.js'
 
 export default {

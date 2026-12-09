@@ -1,7 +1,7 @@
 {
   "name": "decail",
   "version": "0.1.0",
-  "description": "UI de terminal para agentes de codigo. Clon libre, abierto y sin ataduras.",
+  "description": "Terminal UI for coding agents. Free, open and unattached clone.",
   "type": "module",
   "bin": {
     "decail": "./bin/deca.js"

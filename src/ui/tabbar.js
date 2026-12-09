@@ -1,120 +1,124 @@
 // ---------------------------------------------------------------------------
-// tabbar.js — barra superior: nombre del workspace + pestañas de chats
+// tabbar.js — top bar: workspace name + chat tabs
 //
-// Cada workspace tiene un color propio (themes/*.js → bloque `workspace`).
-// Las pestañas van pegadas, sin cajas ni símbolos entre ellas: lo que las
-// delimita es el cambio de tinte (par más brillante, impar más apagada).
+// Every workspace has its own color (themes/*.js -> the `workspace` block).
+// Tabs sit glued together, with no boxes nor symbols between them: what
+// separates them is the tint change (even brighter, odd more muted).
 //
-// Si hay más chats de los que caben, la barra entra en MODO COMPACTO: enseña
-// una ventana alrededor del chat activo, con … a los lados, y el contador
-// pasa a "visibles/total".
+// When there are more chats than fit, the bar enters COMPACT MODE: it shows a
+// window around the active one, with < > buttons on the sides to scroll it
+// (the mouse wheel over the bar works too), and the counter switches to
+// "shown/total". Moving the mouse over a tab lightens it.
 // ---------------------------------------------------------------------------
 
 import { truncate, strWidth } from '../core/text.js'
 import { BOX, mixHex } from '../core/ansi.js'
 
-/** Ancho mínimo de una pestaña compacta (solo el número) */
+/** Minimum width of a compact tab (just the number) */
 const MIN_TAB = 3
-/** Ancho mínimo de la pestaña activa en compacto: que se lea su título */
-const ACTIVE_MIN = 12
-/** Ancho máximo del título de una pestaña */
+/** Maximum width of a tab title */
 const MAX_TAB = 26
-/** Marca de "hay más pestañas" */
-const ELIPSIS = '…'
+/** Buttons that scroll the tab window */
+const PREV = '<'
+const NEXT = '>'
+/** How much a tab (or a button) lightens on hover */
+const HOVER_DIM = 0.35
+
+/** Width of a compact tab: number + margin */
+const numW = (i) => Math.max(MIN_TAB, strWidth(String(i + 1)) + 2)
 
 /**
- * Decide qué pestañas se dibujan y con qué ancho.
- * Devuelve { visibles:[{chat, titulo, w, activa, indice}], ocultosIzq, ocultosDer, compacto }
+ * Decides which tabs are drawn and with what width.
+ * `offset` = first tab of the window (to scroll with < >).
+ * Returns { shown:[{chat, title, w, active, indice}], hiddenLeft, hiddenRight, compacto, start, end }
  */
-export function planificar(chats, activoId, ancho) {
-  // ancho deseado de cada una (título + 1 espacio de margen a cada lado)
-  const deseadas = chats.map((chat, i) => {
+export function planTabs(chats, activoId, budget, offset = 0) {
+  // desired width of each one (title + 1 space of margin on each side)
+  const wanted = chats.map((chat, i) => {
     const num = i < 9 ? String(i + 1) : ''
     const original = num && strWidth(chat.title) + 3 <= MAX_TAB ? `${num}. ${chat.title}` : chat.title
     return {
       chat,
       original,
-      titulo: truncate(original, MAX_TAB),
+      title: truncate(original, MAX_TAB),
       w: strWidth(truncate(original, MAX_TAB)) + 2,
-      activa: chat.id === activoId,
+      active: chat.id === activoId,
       indice: i,
     }
   })
 
-  const totalDeseado = deseadas.reduce((s, t) => s + t.w, 0)
-  if (totalDeseado <= ancho) {
-    return { visibles: deseadas, ocultosIzq: 0, ocultosDer: 0, compacto: false }
+  const n = wanted.length
+  const totalWanted = wanted.reduce((s, t) => s + t.w, 0)
+  const activeIdx = wanted.findIndex((t) => t.active)
+  if (totalWanted <= budget) {
+    return { shown: wanted, hiddenLeft: 0, hiddenRight: 0, compacto: false, start: 0, end: n - 1 }
   }
 
-  // modo compacto: ventana alrededor de la activa. Las que no son la activa
-  // enseñan solo su número; la activa se lleva todo el ancho sobrante.
-  const anchoUtil = Math.max(MIN_TAB * 2, ancho - 4) // 4 = dos elipsis
-  const activo = Math.max(0, deseadas.findIndex((t) => t.activa))
-
-  // ancho que ocupa cada pestaña en compacto: las secundarias solo su número,
-  // y la activa como poco ACTIVE_MIN para que se lea su título
-  const anchoCompacto = (i) =>
-    i === activo
-      ? Math.min(anchoUtil, Math.max(ACTIVE_MIN, deseadas[i].w))
-      : Math.max(MIN_TAB, strWidth(String(i + 1)) + 2)
-
-  // la ventana crece desde la activa, turnando lados, mientras quepa. Así nos
-  // aseguramos de no pasarnos de ancho (antes se contaba MIN_TAB fijo y las
-  // pestañas de dos dígitos se salían de la pantalla).
-  let izq = activo
-  let der = activo
-  let usados = anchoCompacto(activo)
-  let turno = 0
-  while (izq > 0 || der < deseadas.length - 1) {
-    const primeroIzq = turno % 2 === 0
-    turno++
-    let metido = false
-    for (const lado of [primeroIzq, !primeroIzq]) {
-      if (lado && izq > 0 && usados + anchoCompacto(izq - 1) <= anchoUtil) {
-        izq--
-        usados += anchoCompacto(izq)
-        metido = true
-        break
-      }
-      if (!lado && der < deseadas.length - 1 && usados + anchoCompacto(der + 1) <= anchoUtil) {
-        der++
-        usados += anchoCompacto(der)
-        metido = true
-        break
-      }
+  // compact mode: the window starts at `offset` and grows first to the right
+  // and then to the left with whatever is left. The active one keeps the
+  // remaining space.
+  const usable = Math.max(MIN_TAB * 2, budget - 4) // 4 = the two buttons
+  const crecer = (ini) => {
+    let s = ini
+    let e = s
+    let used = numW(s)
+    while (e < n - 1 && used + numW(e + 1) <= usable) {
+      e++
+      used += numW(e)
     }
-    if (!metido) break
+    while (s > 0 && used + numW(s - 1) <= usable) {
+      s--
+      used += numW(s)
+    }
+    return { start: s, end: e, used }
   }
 
-  const visibles = []
-  for (let i = izq; i <= der; i++) {
-    const t = deseadas[i]
-    if (!t.activa) {
+  let start = Math.max(0, Math.min(offset || 0, n - 1))
+  let window = crecer(start)
+  // the window tried to reach the active tab and it did not fit (very narrow
+  // screen): it jumps to it, you always see which tab you are on. If the user
+  // scrolled past it on purpose, it is not forced.
+  if (activeIdx > window.end && start <= activeIdx) {
+    start = activeIdx
+    window = crecer(start)
+  }
+  const { end } = window
+  const used = window.used
+
+  const shown = []
+  for (let i = window.start; i <= end; i++) {
+    const t = wanted[i]
+    if (i !== activeIdx) {
       const num = String(i + 1)
-      visibles.push({ ...t, titulo: num, w: Math.max(MIN_TAB, strWidth(num) + 2) })
+      shown.push({ ...t, title: num, w: numW(i) })
       continue
     }
-    // la activa se queda con el espacio que no han usado las demás
-    const libre = anchoUtil - (usados - anchoCompacto(i))
-    const w = Math.max(MIN_TAB, Math.min(MAX_TAB, libre))
-    // en compacto todas las pestañas enseñan su número, incluida la activa,
-    // así que no viene mal recordar cuál es (los títulos a partir del 9 no lo
-    // llevan, porque 1…9 son los atajos de teclado)
+    // the active one keeps the space the others did not use (it never goes
+    // past the usable width: if it does not fit, the title is truncated)
+    const spare = usable - (used - numW(i))
+    const w = Math.max(MIN_TAB, Math.min(usable, Math.min(MAX_TAB, numW(i) + Math.max(0, spare))))
+    // in compact mode every tab shows its number, the active one included, so
+    // it does not hurt to remember which it is (titles from 9 on do not carry
+    // it, because 1…9 are the keyboard shortcuts)
     const original = i < 9 ? t.original : `${i + 1}. ${t.chat.title}`
-    visibles.push({ ...t, titulo: truncate(original, w - 2), w })
+    shown.push({ ...t, title: truncate(original, w - 2), w })
   }
 
   return {
-    visibles,
-    ocultosIzq: izq,
-    ocultosDer: deseadas.length - 1 - der,
-    compacto: deseadas.length > visibles.length,
+    shown,
+    hiddenLeft: window.start,
+    hiddenRight: n - 1 - window.end,
+    compacto: true,
+    start: window.start,
+    end: window.end,
   }
 }
 
 /**
- * Dibuja la barra de pestañas.
- * @returns {Array<{chatId, x, w}>} zonas clicables (para el ratón)
+ * Draws the tab bar.
+ * @param {object} extra {spinnerFrame, hoverTabId} hoverTabId = chatId under the
+ *   mouse (or '__prev__' / '__next__' / '__new__' for the buttons)
+ * @returns {Array<{chatId, x, w}>} clickable zones (for the mouse)
  */
 export function renderTabbar(screen, t, rect, store, extra = {}) {
   const { x, y, w } = rect
@@ -122,113 +126,136 @@ export function renderTabbar(screen, t, rect, store, extra = {}) {
   screen.fill(x, y, w, 1, { bg: T.bg })
 
   const chats = store.activeChats
-  const ws = store.workspace || { name: 'sin ws', color: T.label }
+  const ws = store.workspace || { name: 'no ws', color: T.label }
   const accent = ws.color
   const zones = []
+  const hoverId = extra.hoverTabId || null
 
   let col = 1
 
-  // --- nombre del workspace (sustituye a la etiqueta "chats") -------------
+  // --- workspace name (replaces the "chats" label) -----------------------
   const wsName = truncate(ws.name, 18)
   screen.text(col, y, t.glyphs.workspace + ' ', { fg: accent, bg: T.bg, bold: true }, 2)
   screen.text(col + 2, y, wsName, { fg: t.workspace.name, bg: T.bg, bold: true }, 18)
-  // separador lateral, con un solo carácter de espacio a cada lado
-  const trasNombre = col + 2 + strWidth(wsName)
-  screen.text(trasNombre, y, ' ' + BOX.rounded.v + ' ', { fg: T.separator, bg: T.bg }, 3)
-  col = trasNombre + 3
+  // side separator, with a single space character on each side
+  const afterName = col + 2 + strWidth(wsName)
+  screen.text(afterName, y, ' ' + BOX.rounded.v + ' ', { fg: T.separator, bg: T.bg }, 3)
+  col = afterName + 3
 
-  // --- pestañas -----------------------------------------------------------
-  // El ancho para las pestañas es lo que sobra tras el nombre del workspace y
-  // lo que se dibuja a la derecha: elipsis, botón "+", contador. Como el
-  // contador depende de cuántas pestañas se ven (y eso a su vez del ancho), se
-  // recalcula hasta que quepa todo de verdad en la pantalla.
-  const etiquetaContador = (p) => {
+  // --- tabs ---------------------------------------------------------------
+  // The width for the tabs is whatever is left after the workspace name and
+  // what is drawn on the right: < > buttons, "+" button, counter. Since the
+  // counter depends on how many tabs are visible (and that on the width), it
+  // is recomputed until everything truly fits on screen.
+  const counterLabel = (p) => {
     const n = chats.length
     if (!n) return ''
-    return p.compacto ? `${p.visibles.length}/${n} chats` : `${n} ${n === 1 ? 'chat' : 'chats'}`
+    // it only shows shown/total when something is actually missing
+    return p.compacto && p.shown.length < n
+      ? `${p.shown.length}/${n} chats`
+      : `${n} ${n === 1 ? 'chat' : 'chats'}`
   }
 
-  let ancho = Math.max(MIN_TAB * 2, w - col)
-  let plan = planificar(chats, store.activeId, ancho)
-  let contador = etiquetaContador(plan)
+  let budget = Math.max(MIN_TAB * 2, w - col)
+  let plan = planTabs(chats, store.activeId, budget, store.tabOffset || 0)
+  let counter = counterLabel(plan)
   for (let i = 0; i < 8; i++) {
     const extras =
-      (plan.ocultosIzq > 0 ? 2 : 0) +
-      (plan.ocultosDer > 0 ? 2 : 0) +
-      2 + // separación antes del "+" y el botón en sí
-      strWidth(contador) +
-      3 // margen del contador
-    const nuevo = Math.max(MIN_TAB * 2, w - col - extras)
-    if (nuevo === ancho) break // punto fijo: ya queda justo
-    ancho = nuevo
-    plan = planificar(chats, store.activeId, ancho)
-    contador = etiquetaContador(plan)
+      (plan.hiddenLeft > 0 ? 2 : 0) +
+      (plan.hiddenRight > 0 ? 2 : 0) +
+      2 + // spacing before the "+" and the button itself
+      strWidth(counter) +
+      4 // margen del counter
+    const candidate = Math.max(MIN_TAB * 2, w - col - extras)
+    if (candidate === budget) break // fixed point: it already fits exactly
+    budget = candidate
+    plan = planTabs(chats, store.activeId, budget, store.tabOffset || 0)
+    counter = counterLabel(plan)
   }
-  // garantía final: si por las vueltas anteriores nos pasamos, recortamos una
-  // vez más para que nada se salga de la pantalla
+  // final guarantee: if the rounds above overflowed, trim once more so nothing
+  // falls off the screen
   {
     const extras =
-      (plan.ocultosIzq > 0 ? 2 : 0) +
-      (plan.ocultosDer > 0 ? 2 : 0) +
+      (plan.hiddenLeft > 0 ? 2 : 0) +
+      (plan.hiddenRight > 0 ? 2 : 0) +
       2 +
-      strWidth(contador) +
-      3
-    const justo = Math.max(MIN_TAB * 2, w - col - extras)
-    if (justo < ancho) {
-      ancho = justo
-      plan = planificar(chats, store.activeId, ancho)
-      contador = etiquetaContador(plan)
+      strWidth(counter) +
+      4
+    const trimmed = Math.max(MIN_TAB * 2, w - col - extras)
+    if (trimmed < budget) {
+      budget = trimmed
+      plan = planTabs(chats, store.activeId, budget, store.tabOffset || 0)
+      counter = counterLabel(plan)
     }
   }
 
-  // elipsis de la izquierda
-  if (plan.ocultosIzq > 0) {
-    screen.text(col, y, ELIPSIS + ' ', { fg: t.workspace.label, bg: T.bg }, 2)
+  // --- < button (there are hidden tabs on the left) ------------------------
+  if (plan.start > 0) {
+    const hovered = hoverId === '__prev__'
+    screen.text(col, y, PREV, { fg: hovered ? accent : t.workspace.label, bg: T.bg, bold: hovered }, 1)
+    zones.push({ chatId: '__prev__', x: col, w: 1 })
     col += 2
   }
 
-  for (const tab of plan.visibles) {
-    const bg = tab.activa
-      ? mixHex(accent, T.bg, t.workspace.activeDim)
+  for (const tab of plan.shown) {
+    const baseDim = tab.active
+      ? t.workspace.activeDim
       : tab.indice % 2 === 0
-        ? mixHex(accent, T.bg, t.workspace.evenDim)
-        : mixHex(accent, T.bg, t.workspace.oddDim)
+        ? t.workspace.evenDim
+        : t.workspace.oddDim
+    // when the mouse passes over it, the tab lightens a bit more
+    const hovered = tab.chat.id === hoverId
+    const bg = mixHex(accent, T.bg, hovered ? Math.max(0.2, baseDim - HOVER_DIM) : baseDim)
 
-    const style = tab.activa
+    const style = tab.active
       ? { fg: accent, bg, bold: true }
-      : { fg: t.tab.fg, bg }
+      : hovered
+        ? { fg: t.workspace.name, bg, bold: true }
+        : { fg: t.tab.fg, bg }
 
     const glyph =
-      tab.chat.busy && !tab.activa && extra.spinnerFrame !== undefined
+      tab.chat.busy && !tab.active && extra.spinnerFrame !== undefined
         ? t.glyphs.spinner[extra.spinnerFrame % t.glyphs.spinner.length] + ' '
         : ''
 
     zones.push({ chatId: tab.chat.id, x: col, w: tab.w })
     screen.fill(col, y, tab.w, 1, { bg })
-    screen.text(col + 1, y, glyph + tab.titulo, glyph ? { fg: t.tabBusy.fg, bg, bold: true } : style, tab.w - 1)
+    screen.text(col + 1, y, glyph + tab.title, glyph ? { fg: t.tabBusy.fg, bg, bold: true } : style, tab.w - 1)
     col += tab.w
   }
 
-  // elipsis de la derecha
-  if (plan.ocultosDer > 0) {
-    screen.text(col, y, ' ' + ELIPSIS, { fg: t.workspace.label, bg: T.bg }, 2)
+  // --- > button (there are tabs remaining on the right) --------------------
+  if (plan.end < chats.length - 1) {
+    const hovered = hoverId === '__next__'
+    screen.text(col, y, NEXT, { fg: hovered ? accent : t.workspace.label, bg: T.bg, bold: hovered }, 1)
+    zones.push({ chatId: '__next__', x: col, w: 1 })
     col += 2
   }
 
-  // --- botón "+" (con 1 carácter de separación de las pestañas) -------------
-  col += 1
-  screen.text(col, y, t.glyphs.plus, { fg: t.tabPlus.fg, bg: T.bg })
-  zones.push({ chatId: '__new__', x: col, w: 1 })
-
-  // --- contador a la derecha (discreto) -----------------------------------
-  if (contador) {
-    screen.text(w - strWidth(contador) - 2, y, contador, { fg: t.workspace.label, bg: T.bg }, strWidth(contador) + 1)
+  // --- counter on the right (discreet) -------------------------------------
+  // on a very narrow screen the counter wins: it is drawn only if it does not
+  // overlap the tabs, and the "+" falls off before it (CTRL+T opens a chat)
+  const cntX = counter ? w - strWidth(counter) - 3 : -1
+  const plusX = col + 1
+  if (counter && cntX >= plusX + 1) {
+    screen.text(plusX, y, t.glyphs.plus, { fg: t.tabPlus.fg, bg: T.bg })
+    zones.push({ chatId: '__new__', x: plusX, w: 1 })
+    screen.text(cntX, y, counter, { fg: t.workspace.label, bg: T.bg }, strWidth(counter) + 1)
+  } else if (counter && cntX >= col) {
+    screen.text(cntX, y, counter, { fg: t.workspace.label, bg: T.bg }, strWidth(counter) + 1)
+  } else {
+    // no room for the counter: the "+" keeps whatever there is
+    screen.text(plusX, y, t.glyphs.plus, { fg: t.tabPlus.fg, bg: T.bg })
+    zones.push({ chatId: '__new__', x: plusX, w: 1 })
   }
+
+  // the real window may have been adjusted: it is kept for the < > buttons
+  store.tabOffset = plan.start
 
   return zones
 }
 
-/** Línea separadora bajo las pestañas */
+/** Separator line under the tabs */
 export function renderSeparator(screen, t, rect) {
   const { x, y, w } = rect
   screen.fill(x, y, w, 1, { bg: t.base.bg })

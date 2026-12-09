@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------------------
-// scripts/render-test.js — renderiza frames sin TTY para depurar la UI.
-// Uso: node scripts/render-test.js [--w 100] [--h 30] [--theme nord] [--input "hola"]
+// scripts/render-test.js — renders frames without a TTY to debug the UI.
+// Usage: node scripts/render-test.js [--w 100] [--h 30] [--theme nord] [--input "hi"]
 // ---------------------------------------------------------------------------
 
 import { App } from '../src/app.js'
@@ -48,7 +48,7 @@ const app = new App({
 
 await app.start()
 
-// --- opciones de escenario -------------------------------------------------
+// --- scenario options -------------------------------------------------------
 const chatIdx = Number(getFlag('chat', 1)) - 1
 if (chatIdx >= 0 && chatIdx < app.store.chats.length) app.store.activate(chatIdx)
 

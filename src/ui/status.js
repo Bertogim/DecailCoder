@@ -1,14 +1,14 @@
 // ---------------------------------------------------------------------------
-// status.js — línea de estado (sobre la caja) + barra inferior de información
+// status.js — status line (above the input) + bottom information bar
 //
-// La barra inferior NO tiene atajos de teclado: muestra
-//   proveedor/modelo   ·   modo   ·   ruta   ·   tema   ·   contexto/tokens
+// The bottom bar has NO keyboard shortcuts: it shows
+//   provider/model   ·   mode   ·   path   ·   theme   ·   context/tokens
 // ---------------------------------------------------------------------------
 
 import { strWidth } from '../core/text.js'
 
 /**
- * Línea de estado sobre la caja de entrada (solo spinner / actividad).
+ * Status line above the input box (just spinner / activity).
  */
 export function renderStatus(screen, t, rect, state) {
   const { x, y, w } = rect
@@ -18,10 +18,10 @@ export function renderStatus(screen, t, rect, state) {
   const left = []
   if (state.streaming) {
     left.push([t.glyphs.spinner[state.spinner % t.glyphs.spinner.length] + ' ', { fg: st.spinner, bold: true }])
-    left.push([state.label || 'trabajando…', { fg: st.accent }])
-    left.push(['   ⌁ esc para interrumpir', { fg: st.warn, dim: true }])
+    left.push([state.label || 'working…', { fg: st.accent }])
+    left.push(['   ⌁ esc to interrupt', { fg: st.warn, dim: true }])
   } else {
-    left.push([state.label || 'listo', { fg: st.fg }])
+    left.push([state.label || 'ready', { fg: st.fg }])
   }
   let col = x + 1
   for (const [txt, style] of left) {
@@ -30,7 +30,7 @@ export function renderStatus(screen, t, rect, state) {
   }
 }
 
-/** Un "chip": rectángulo con etiqueta */
+/** A "chip": rectangle with a label */
 function chip(screen, x, y, label, t, style) {
   screen.text(x, y, ' ', style)
   screen.text(x + 1, y, label, style)
@@ -43,7 +43,7 @@ function chipWidth(label) {
 }
 
 /**
- * Barra inferior informativa.
+ * Bottom information bar.
  * @param {object} state {provider, model, mode, modeColor, cwd, theme, context, tokens, right}
  */
 export function renderFooter(screen, t, rect, state = {}) {
@@ -56,7 +56,7 @@ export function renderFooter(screen, t, rect, state = {}) {
 
   let col = x + 1
 
-  // --- chip del modelo (botón primario) ----------------------------------
+  // --- model chip (primary button) ---------------------------------------
   col += chip(
     screen,
     col,
@@ -66,7 +66,7 @@ export function renderFooter(screen, t, rect, state = {}) {
     { fg: t.buttonPrimary.fg, bg: t.buttonPrimary.bg },
   )
 
-  // --- chip del modo (interruptor coloreado) ------------------------------
+  // --- mode chip (colored toggle) ----------------------------------------
   col += 1
   col += chip(
     screen,
@@ -77,8 +77,8 @@ export function renderFooter(screen, t, rect, state = {}) {
     { fg: t.buttonToggle.onFg, bg: modeColor },
   )
 
-  // --- datos del entorno, bien espaciados ---------------------------------
-  // se añaden mientras quepan: si la terminal es estrecha se van soltando
+  // --- environment data, well spaced --------------------------------------
+  // they are added while they fit: on a narrow terminal they drop off
   const candidates = []
   if (state.cwd) candidates.push(state.cwd)
   if (state.theme) candidates.push(state.theme)
@@ -103,7 +103,7 @@ export function renderFooter(screen, t, rect, state = {}) {
   }
 }
 
-/** ¿Cabe todo en una sola fila? (por si en el futuro hay dos) */
+/** Does it all fit in a single row? (in case there are two someday) */
 export function footerFits(state, w, lines = 1) {
   const model = `${state.provider || 'decail'}/${state.model || '-'}`
   const need = chipWidth(model) + 1 + chipWidth(`▸ ${state.mode || 'build'}`) + 4

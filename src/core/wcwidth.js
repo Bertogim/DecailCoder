@@ -1,10 +1,10 @@
 // ---------------------------------------------------------------------------
-// wcwidth.js — ancho visual de caracteres para la terminal
-// Necesario para que los emojis/kanji no rompan el alineado de la UI.
-// Implementación propia, sin dependencias.
+// wcwidth.js — visual width of characters for the terminal
+// Needed so emojis/kanji do not break UI alignment.
+// Own implementation, no dependencies.
 // ---------------------------------------------------------------------------
 
-// Rangos de ancho 0 (combinantes, variación, etc.)
+// Zero-width ranges (combining marks, variation selectors, etc.)
 const ZERO = [
   [0x0300, 0x036f], [0x0483, 0x0489], [0x0591, 0x05bd], [0x0610, 0x061a],
   [0x064b, 0x065f], [0x0670, 0x0670], [0x06d6, 0x06dc], [0x0730, 0x074a],
@@ -14,7 +14,7 @@ const ZERO = [
   [0xe0100, 0xe01ef],
 ]
 
-// Rangos de ancho 2 (CJK, hangul, emojis, etc.)
+// Double-width ranges (CJK, hangul, emojis, etc.)
 const WIDE = [
   [0x1100, 0x115f], [0x231a, 0x231b], [0x2329, 0x232a], [0x23e9, 0x23ec],
   [0x23f0, 0x23f0], [0x23f3, 0x23f3], [0x25fd, 0x25fe], [0x2614, 0x2615],
@@ -47,7 +47,7 @@ function inRanges(cp, ranges) {
   return false
 }
 
-/** Ancho de un code point suelto */
+/** Width of a single code point */
 export function charWidth(cp) {
   if (cp === 0) return 0
   if (cp < 32 || (cp >= 0x7f && cp < 0xa0)) return 0
@@ -58,14 +58,14 @@ export function charWidth(cp) {
 
 const segmenter =
   typeof Intl !== 'undefined' && Intl.Segmenter
-    ? new Intl.Segmenter('es', { granularity: 'grapheme' })
+    ? new Intl.Segmenter('en', { granularity: 'grapheme' })
     : null
 
 const cache = new Map()
 
 /**
- * Ancho visible de una cadena en celdas de terminal.
- * Agrupa por grafemas (emoji con ZWJ, banderas, etc.) y suma anchos.
+ * Visible width of a string in terminal cells.
+ * Groups by grapheme (ZWJ emojis, flags, etc.) and sums widths.
  */
 export function strWidth(str) {
   if (!str) return 0
@@ -85,7 +85,7 @@ export function strWidth(str) {
   return width
 }
 
-/** Primer code point visible, para cálculos de cursor */
+/** First visible code point, for cursor math */
 export function firstCP(str) {
   return str.codePointAt(0)
 }

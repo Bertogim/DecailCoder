@@ -1,37 +1,37 @@
 // ---------------------------------------------------------------------------
-// themes/decail.js — tema por defecto
+// themes/decail.js — default theme
 //
-// CADA elemento de la UI tiene su propio bloque de colores. Para cambiar el
-// estilo de un botón, una pestaña o el borde de un mensaje, solo edita aquí.
-// Valores: fg = color de texto, bg = color de fondo, bold/dim/italic/underline.
+// EVERY UI element has its own color block. To change the style of a button,
+// a tab or the border of a message, just edit here.
+// Values: fg = text color, bg = background color, bold/dim/italic/underline.
 // ---------------------------------------------------------------------------
 
 export default {
   name: 'decail',
   label: 'Decail Dark',
 
-  // --- globales ---------------------------------------------------------
+  // --- global -------------------------------------------------------------
   base: {
     bg: '#0d1017',   // fondo de toda la app
     fg: '#c8d0e0',   // texto normal
     dim: '#5b6478',  // texto apagado
   },
 
-  // --- barra de pestañas (fila 0) ---------------------------------------
+  // --- tab bar (row 0) ---------------------------------------------------
   tabbar: {
     bg: '#11151f',
-    label: '#7d8899',      // etiqueta "chats"
-    separator: '#252b3a',  // línea inferior de la barra
+    label: '#7d8899',      // "chats" label
+    separator: '#252b3a',  // bottom line of the bar
   },
 
-  // pestaña inactiva
+  // inactive tab
   tab: {
     bg: '#11151f',
     fg: '#7d8899',
-    border: '#252b3a',     // borde redondeado cuando no está activa
+    border: '#252b3a',     // rounded border when it is not active
   },
 
-  // pestaña activa (resaltada)
+  // active tab (highlighted)
   tabActive: {
     bg: '#4f8ef7',
     fg: '#0d1017',
@@ -39,7 +39,7 @@ export default {
     label: '#0d1017',
   },
 
-  // botón "+" para chat nuevo
+  // "+" button for a new chat
   tabPlus: {
     bg: '#11151f',
     fg: '#7d8899',
@@ -47,29 +47,29 @@ export default {
     hoverFg: '#c8d0e0',
   },
 
-  // indicador de streaming en la pestaña
+  // streaming indicator on the tab
   tabBusy: {
     fg: '#f7c66a',
   },
 
-  // --- info a la derecha (modelo / agente) ------------------------------
+  // --- info on the right (model / agent) --------------------------------
   info: {
     fg: '#7d8899',
     label: '#5b6478',
     value: '#c8d0e0',
-    accent: '#7ee0b8',   // agente "build"
-    plan: '#b48ef7',     // agente "plan"
+    accent: '#7ee0b8',   // "build" agent
+    plan: '#b48ef7',     // "plan" agent
     mode: '#4f8ef7',
   },
 
-  // --- línea separadora bajo las pestañas -------------------------------
+  // --- separator line under the tabs -------------------------------------
   workspace: { label: '#5b6478', name: '#c8d0e0', evenDim: 0.85, oddDim: 0.94, activeDim: 0.74 },
   toast: { bg: '#0f131c', border: '#2b3448', ok: '#7ee0b8', err: '#f07178', warn: '#f7c66a' },
   separator: {
     fg: '#252b3a',
   },
 
-  // --- área de mensajes -------------------------------------------------
+  // --- message area ------------------------------------------------------
   messages: {
     bg: '#0d1017',
     fg: '#c8d0e0',
@@ -77,7 +77,7 @@ export default {
     scrollbarThumb: '#4f8ef7',
   },
 
-  // mensaje del usuario
+  // user message
   msgUser: {
     border: '#4f8ef7',
     bg: "#0d1017",
@@ -86,17 +86,17 @@ export default {
     titleBg: "#0d1017",
   },
 
-  // mensaje del asistente
+  // assistant message
   msgAssistant: {
-    bar: '#7ee0b8',       // barra vertical izquierda
+    bar: '#7ee0b8',       // left vertical bar
     title: '#7ee0b8',
     model: '#5b6478',
     fg: '#c8d0e0',
-    strong: '#e6ecf7',    // texto en negrita
-    em: '#f7c66a',        // cursiva / destacado
+    strong: '#e6ecf7',    // bold text
+    em: '#f7c66a',        // italic / highlighted
   },
 
-  // cabecera de herramienta (bash, read, edit...)
+  // tool header (bash, read, edit...)
   msgTool: {
     icon: '#4f8ef7',
     name: '#7aa7f5',
@@ -108,7 +108,7 @@ export default {
     bg: '#0f131c',
   },
 
-  // salida de herramienta
+  // tool output
   toolOutput: {
     fg: '#8b98ad',
     bg: '#0f131c',
@@ -125,7 +125,7 @@ export default {
     hunk: '#4f8ef7',
   },
 
-  // bloques de código
+  // code blocks
   code: {
     fg: '#c8d0e0',
     bg: '#0f131c',
@@ -133,7 +133,7 @@ export default {
     lang: '#4f8ef7',
   },
 
-  // --- línea de estado (sobre el input) ---------------------------------
+  // --- status line (above the input) -------------------------------------
   status: {
     bg: '#0d1017',
     fg: '#7d8899',
@@ -144,7 +144,7 @@ export default {
     spinner: '#4f8ef7',
   },
 
-  // --- caja de entrada --------------------------------------------------
+  // --- input box --------------------------------------------------------
   input: {
     border: '#2b3448',
     borderFocus: '#4f8ef7',
@@ -152,15 +152,15 @@ export default {
     fg: '#e6ecf7',
     placeholder: '#4a5266',
     cursor: '#4f8ef7',
-    prefix: '#4f8ef7',   // ">" o indicador de modo
+    prefix: '#4f8ef7',   // ">" or mode indicator
   },
 
-  // --- botones de acción bajo el input ---------------------------------
+  // --- action buttons under the input -----------------------------------
   actions: {
     bg: '#0d1017',
   },
 
-  // botón genérico: cámbiale bg/fg a tu gusto
+  // generic button: change its bg/fg as you like
   button: {
     bg: '#1c2230',
     fg: '#a8b3c5',
@@ -169,7 +169,7 @@ export default {
     hoverFg: '#e6ecf7',
   },
 
-  // botón principal (enviar)
+  // primary button (send)
   buttonPrimary: {
     bg: '#4f8ef7',
     fg: '#0d1017',
@@ -177,7 +177,7 @@ export default {
     hoverFg: '#0d1017',
   },
 
-  // interruptor de modo (build / plan)
+  // mode toggle (build / plan)
   buttonToggle: {
     onBg: '#7ee0b8',
     onFg: '#0d1017',
@@ -185,7 +185,7 @@ export default {
     offFg: '#7d8899',
   },
 
-  // --- barra inferior de atajos -----------------------------------------
+  // --- bottom shortcut bar -----------------------------------------------
   footer: {
     bg: '#11151f',
     fg: '#5b6478',
@@ -194,7 +194,7 @@ export default {
     highlight: '#4f8ef7',
   },
 
-  // --- paletas / diálogos (comandos, temas, ayuda) -----------------------
+  // --- palettes / dialogs (commands, themes, help) -----------------------
   palette: {
     bg: '#11151f',
     border: '#2b3448',
@@ -207,14 +207,14 @@ export default {
     shortcut: '#5b6478',
   },
 
-  // barra de selección de mensaje
+  // message selection bar
   selection: {
     bg: '#161c28',
     fg: '#e6ecf7',
     border: '#4f8ef7',
   },
 
-  // --- glifos configurables ---------------------------------------------
+  // --- configurable glyphs -----------------------------------------------
   glyphs: {
     spinner: ['⠋', '⠙', '⠹', '⠸', '⠼', '⠴', '⠦', '⠧', '⠇', '⠏'],
     bullet: '•',

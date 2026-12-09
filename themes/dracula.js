@@ -1,4 +1,4 @@
-// Tema Dracula — morados y verdes ácidos
+// Dracula theme — acid purples and greens
 import base from './decail.js'
 
 export default {

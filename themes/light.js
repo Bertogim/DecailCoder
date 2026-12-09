@@ -1,4 +1,4 @@
-// Tema claro — para los que prefieren fondo blanco
+// Light theme — for those who prefer a white background
 import base from './decail.js'
 
 export default {

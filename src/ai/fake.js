@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------------------
-// fake.js — motor de respuesta simulado (sin red, sin API keys)
-// Genera una secuencia realista: pensar -> herramienta -> respuesta en stream.
-// Más adelante se puede sustituir por un cliente real con la misma interfaz.
+// fake.js — simulated reply engine (no network, no API keys)
+// It generates a realistic sequence: think -> tool -> streamed reply.
+// Later on it can be replaced by a real client with the same interface.
 // ---------------------------------------------------------------------------
 
 import { toolPart, diffPart, textPart } from '../state/chat.js'
@@ -31,7 +31,7 @@ export class Token {
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 
-/** Escribe un texto letra a letra dentro de una parte de texto */
+/** Writes a text word by word inside a text part */
 async function streamText(part, text, ctx, token, speed = 12) {
   const words = text.split(/(\s+)/)
   for (const w of words) {
@@ -42,20 +42,20 @@ async function streamText(part, text, ctx, token, speed = 12) {
   }
 }
 
-/** Detecta la intención del usuario y elige un guion */
+/** Detects the intent of the user and picks a script */
 function pickScript(text) {
   const t = text.toLowerCase()
-  if (/^(hola|hey|buenas|holi|hi|hello)/.test(t)) return 'greet'
-  if (/(bug|error|falla|no funciona|rompe|roto)/.test(t)) return 'bug'
-  if (/(test|prueba|spec)/.test(t)) return 'test'
-  if (/(tema|color|theme|estilo)/.test(t)) return 'theme'
-  if (/(refactor|limpia|organiza|mejora)/.test(t)) return 'refactor'
-  if (/(plan|como|que|por que|explica|arquitectura)/.test(t)) return 'explain'
+  if (/^(hi|hello|hey|greetings)/.test(t)) return 'greet'
+  if (/(bug|error|fails|broken|crash|not working)/.test(t)) return 'bug'
+  if (/(test|spec)/.test(t)) return 'test'
+  if (/(theme|color|style)/.test(t)) return 'theme'
+  if (/(refactor|clean|organize|improve)/.test(t)) return 'refactor'
+  if (/(plan|how|what|why|explain|architecture)/.test(t)) return 'explain'
   return 'default'
 }
 
 /**
- * Ejecuta un turno completo sobre un chat.
+ * Runs a full turn over a chat.
  * @param {Chat} chat
  * @param {string} userText
  * @param {object} ctx {emit, setStatus}
@@ -64,20 +64,20 @@ function pickScript(text) {
 export async function runTurn(chat, userText, ctx, token) {
   const kind = pickScript(userText)
 
-  // 1) "pensando"
-  ctx.setStatus('pensando…', 'run')
+  // 1) "thinking"
+  ctx.setStatus('thinking…', 'run')
   await sleep(220)
   if (token.aborted) return
 
   const msg = chat.assistant('')
   const part = msg.parts[0]
 
-  // 2) guion
+  // 2) script
   switch (kind) {
     case 'greet':
       await streamText(
         part,
-        '¡Hola! Soy **decail**, tu TUI de agente.\n\nPuedo:\n\n- leer y explicar ficheros del proyecto\n- ejecutar comandos y mostrarte la salida\n- aplicar cambios con un diff visible\n- mantener varios chats en pestañas\n\n¿Por dónde empezamos?',
+        'Hello! I am **decail**, your agent TUI.\n\nI can:\n\n- read and explain project files\n- run commands and show you the output\n- apply changes with a visible diff\n- keep several chats in tabs\n\nWhere should we start?',
         ctx, token,
       )
       break
@@ -98,17 +98,17 @@ export async function runTurn(chat, userText, ctx, token) {
       tp.status = 'ok'
       tp.exitCode = 0
       tp.output = [
-        '  ✔ render/screen   diffs solo con celdas cambiadas',
-        '  ✔ render/tabbar   3 pestañas, activa resaltada',
-        '  ✖ render/input   cursor no se ve en líneas envueltas',
+        '  ✔ render/screen   diffs only on changed cells',
+        '  ✔ render/tabbar   3 tabs, active one highlighted',
+        '  ✖ render/input   cursor not visible on wrapped lines',
         '',
-        '  2 pasados, 1 fallo (0.8s)',
+        '  2 passed, 1 failed (0.8s)',
       ].join('\n')
       tp.meta = '0.8s'
       ctx.emit()
       await streamText(
         part,
-        'Encontré el fallo: el cursor se pinta en la última fila visible de la caja, pero cuando el texto se envuelve el cálculo de `cursorVisualX()` se queda con el desplazamiento antiguo.\n\nLo arreglo en `src/ui/inputbox.js` con un *sync* por fila:',
+        'I found the bug: the cursor is drawn on the last visible row of the box, but when the text wraps the visual row of the cursor has to be computed.\n\nI fix it in `src/ui/inputbox.js` with a per-row *sync*:',
         ctx, token,
       )
       msg.parts.push(diffPart('src/ui/inputbox.js', 3, 1, [
@@ -135,35 +135,35 @@ export async function runTurn(chat, userText, ctx, token) {
       tp.output = '41 frames renderizados\n0 columnas desalineadas\nok'
       tp.meta = '1.2s'
       ctx.emit()
-      await streamText(part, 'Todo en verde.\n\nEl *diff renderer* solo escribe las filas que cambiaron, así que no hay parpadeo aunque redibuje a 60fps.', ctx, token)
+      await streamText(part, 'All green.\n\nThe *diff renderer* only writes the rows that changed, so there is no flicker even redrawing at 60fps.', ctx, token)
       break
     }
 
     case 'theme': {
       await streamText(
         part,
-        'Cada color vive en `themes/decail.js`. Para cambiar, por ejemplo, el azul de las pestañas activas:\n\n```js\n// themes/decail.js\ntabActive: {\n  bg: \'#4f8ef7\',   // fondo de la pestaña abierta\n  fg: \'#0d1017\',   // texto de la pestaña abierta\n  border: \'#4f8ef7\',\n},\n```\n\nY para los botones de abajo: `buttonPrimary`, `buttonToggle` y `button` en el mismo archivo. Pulsa `^t` para cambiar en caliente.',
+        'Every color lives in `themes/decail.js`. To change, for instance, the blue of the active tabs:\n\n```js\n// themes/decail.js\ntabActive: {\n  bg: \'#4f8ef7\',   // background of the open tab\n  fg: \'#0d1017\',   // text of the open tab\n  border: \'#4f8ef7\',\n},\n```\n\nAnd for the buttons at the bottom: `buttonPrimary`, `buttonToggle` and `button` in the same file. Press `^g` to switch on the fly.',
         ctx, token,
       )
       break
     }
 
     case 'refactor': {
-      const tp = toolPart({ name: 'read', title: 'src/ui/messages.js', status: 'pending', meta: '612 líneas' })
+      const tp = toolPart({ name: 'read', title: 'src/ui/messages.js', status: 'pending', meta: '612 lines' })
       msg.parts.push(tp)
       ctx.emit()
       await sleep(180)
       tp.status = 'ok'
-      tp.output = '(contenido leído y analizado)'
+      tp.output = '(content read and analyzed)'
       ctx.emit()
-      await streamText(part, 'He leído el fichero. Dos cosas que yo separaría:\n\n1. `buildChatLines` mezcla parseo y pintado\n2. el cálculo del scroll está duplicado\n\n¿Quiero que lo haga en modo **build** o prefieres primero ver un **plan**?', ctx, token)
+      await streamText(part, 'I read the file. Two things I would split:\n\n1. `buildChatLines` mixes parsing and painting\n2. the scroll computation is duplicated\n\nShould I do it in **build** mode or would you rather see a **plan** first?', ctx, token)
       break
     }
 
     case 'explain':
       await streamText(
         part,
-        'La arquitectura en cuatro piezas:\n\n- `core/` — motor: buffer de celdas, diff, teclado, ancho de caracteres\n- `ui/` — componentes: pestañas, mensajes, input, estado\n- `state/` — chats y mensajes\n- `themes/` — colores por elemento\n\nNo hay dependencias externas: solo Node y secuencias ANSI.',
+        'The architecture in four pieces:\n\n- `core/` — engine: cell buffer, diff, keyboard, character width\n- `ui/` — components: tabs, messages, input, state\n- `state/` — chats and messages\n- `themes/` — colors per element\n\nThere are no external dependencies: just Node and ANSI sequences.',
         ctx, token,
       )
       break
@@ -171,20 +171,20 @@ export async function runTurn(chat, userText, ctx, token) {
     default:
       await streamText(
         part,
-        `Entendido: *${truncateLine(userText, 48)}*\n\nEmpiezo por localizar los ficheros implicados y luego te propongo el cambio.`,
+        `Understood: *${truncateLine(userText, 48)}*\n\nI start by locating the files involved and then I propose the change to you.`,
         ctx, token,
       )
-      const tp = toolPart({ name: 'glob', title: '**/*.js', status: 'ok', meta: `${FILES.length} ficheros`, output: FILES.join('\n') })
+      const tp = toolPart({ name: 'glob', title: '**/*.js', status: 'ok', meta: `${FILES.length} files`, output: FILES.join('\n') })
       msg.parts.push(tp)
       ctx.emit()
   }
 
   if (token.aborted) {
     const last = msg.parts[msg.parts.length - 1]
-    if (last && last.type === 'text') last.text += '\n\n*(interrumpido)*'
+    if (last && last.type === 'text') last.text += '\n\n*(interrupted)*'
   }
 
-  ctx.setStatus('listo', 'ok')
+  ctx.setStatus('ready', 'ok')
   ctx.emit()
 }
 
@@ -192,40 +192,40 @@ function truncateLine(s, n) {
   return s.length > n ? s.slice(0, n - 1) + '…' : s
 }
 
-/** Chat de bienvenida (primer arranque) */
+/** Welcome chat (first start) */
 export function seedWelcome(chat) {
   chat.system('decail 0.1.0 — escribe /help para ver los atajos', 'info')
   chat.assistant([
     textPart(
-      'Bienvenido a **decail**.\n\nEstructura:\n\n' +
-        '- pestañas arriba con tus chats (CTRL+N abre otra, 1…9 salta)\n' +
-        '- caja de entrada abajo, multi-línea (SHIFT+Enter salta de línea)\n' +
-        '- CTRL+T cambia de tema en caliente\n\n' +
-        'Escribe algo para probar.',
+      'Welcome to **decail**.\n\nLayout:\n\n' +
+        '- your chat tabs up top (CTRL+T opens another, 1…9 jump)\n' +
+        '- the multi-line input box at the bottom (SHIFT+Enter newlines)\n' +
+        '- CTRL+G switches theme on the fly\n\n' +
+        'Type something to try it out.',
     ),
   ])
 }
 
-/** Chat de ejemplo con conversación ya cargada */
+/** Example chat with a conversation already loaded */
 export function seedDemo(chat) {
-  chat.user('revisa el renderer de la barra de pestañas')
+  chat.user('review the tab bar renderer')
   chat.assistant([
-    textPart('Revisado. El `diff renderer` escribe solo las filas que cambiaron, y la pestaña activa se pinta con `tabActive.bg`.\n\nDetalle: el ancho de cada pestaña depende del título, y se trunca para que quepa en pantalla.'),
+    textPart('Reviewed. The `diff renderer` writes only the rows that changed, and the active tab is painted with `tabActive.bg`.\n\nDetail: the width of every tab depends on the title, and it is truncated so it fits on screen.'),
     toolPart({
       name: 'read',
       title: 'src/ui/tabbar.js',
       status: 'ok',
-      meta: '96 líneas',
+      meta: '96 lines',
       output: 'export function renderTabbar(screen, t, rect, store, extra) {\n  ...\n}',
     }),
   ])
-  chat.user('perfecto, añade un botón de chat nuevo')
+  chat.user('perfect, add a new chat button')
   chat.assistant([
-    textPart('Listo. Añadí el `tabPlus` con las zonas clicables para el ratón.'),
+    textPart('Done. I added the `tabPlus` with the clickable zones for the mouse.'),
     diffPart('src/ui/tabbar.js', 12, 1, [
       { type: 'add', text: "screen.text(col, y, t.glyphs.plus, plusStyle)" },
       { type: 'add', text: "zones.push({ chatId: '__new__', x: col, w: 1 })" },
-      { type: 'del', text: '// TODO: botón nuevo chat' },
+      { type: 'del', text: '// TODO: new chat button' },
     ]),
   ])
 }

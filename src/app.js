@@ -1,12 +1,12 @@
 // ---------------------------------------------------------------------------
-// app.js — aplicación principal: terminal, bucle de render, teclado y ratón
+// app.js — main application: terminal, render loop, keyboard and mouse
 // ---------------------------------------------------------------------------
 
 import { Screen } from './core/screen.js'
 import { parseKeys } from './core/keys.js'
 import { computeLayout, MIN_HEIGHT, MIN_WIDTH } from './ui/layout.js'
 import { renderTabbar, renderSeparator } from './ui/tabbar.js'
-import { renderMessages, renderQueued, moveSelection, normalizeSelection, selectedText } from './ui/messages.js'
+import { renderMessages, renderPending, moveSelection, normalizeSelection, selectedText } from './ui/messages.js'
 import { renderInput, renderPopup, movePopup } from './ui/inputbox.js'
 import { renderStatus, renderFooter } from './ui/status.js'
 import { renderOverlay, moveOverlay } from './ui/overlays.js'
@@ -23,7 +23,7 @@ import {
 } from './core/ansi.js'
 import { truncate, strWidth } from './core/text.js'
 import { copyToClipboard } from './core/clipboard.js'
-import { renderToast } from './ui/toast.js'
+import { renderToasts } from './ui/toast.js'
 import { listDirs, parentDir, shortPath } from './state/fsdir.js'
 
 export class App {
@@ -33,7 +33,7 @@ export class App {
     this.screen = new Screen(this.out, { use256: !!opts.use256 })
     this.store = new Store()
 
-    // tema inicial desde CLI: --theme=nord
+    // initial theme from the CLI: --theme=nord
     const themeArg = (opts.args || []).find((a) => a.startsWith('--theme='))
     if (themeArg) this.store.setTheme(themeArg.split('=')[1])
 
@@ -49,24 +49,45 @@ export class App {
     this.context = 0
     this.timer = null
     this.running = false
-    this.queue = []
-    // tema activo antes de abrir el selector (para revertir con esc)
+    // pending messages: {text, kind:'hint'|'queued', chatId, at}
+    //   hint   (⏎ with the AI busy) → goes out with a tool result or at the end
+    //   queued (^⏎)                → waits for the AI to finish EVERYTHING
+    this.pending = []
+    // messages already in the history waiting for their reply turn
+    this.ready = []
+    this.dispatching = false
+    // theme active before opening the picker (to restore with esc)
     this.themeBeforePicker = null
 
-    // selección de texto con el ratón y arrastre de la barra de scroll
+    // text selection with the mouse and scroll bar dragging
     this.msgView = null
     this.scrollDrag = false
     this.selecting = false
     this.popupZones = []
     this.overlayZones = []
+    this.pendingZones = []
     this.cwdBefore = null
-    this.toast = null
-    this.toastTimer = null
-    // función de copia (se puede sustituir en pruebas)
+    // notices (stacked at the top); `toast` stays the most recent one
+    this.toasts = []
+    this.toastSeq = 0
+    // hover/hold over tabs and boxes of own messages
+    this.hoverTab = null
+    this.hoverMsgId = null
+    this.heldMsgId = null
+    this.clickBox = null
+    // merge mode of the pending panel
+    this.mergeMode = false
+    this.mergeSel = new Set()
+    // message the menu (revert/fork/copy) was opened on
+    this.msgActionId = null
+    // tool tracking so guide messages go out on a tool result
+    this._toolMsgId = null
+    this._toolDone = 0
+    // copy function (it can be replaced in tests)
     this.copier = copyToClipboard
   }
 
-  // ------------------------------------------------------------------ ciclo
+  // ------------------------------------------------------------------ lifecycle
 
   async start() {
     this.seedChats()
@@ -79,7 +100,7 @@ export class App {
     this.rest = ''
     this.in.on('data', this.onData)
     this.out.on?.('resize', this.onResize)
-    // cualquier cambio de estado (pestaña, workspace, tema, diálogo) repinta
+    // any state change (tab, workspace, theme, dialog) repaints
     this.store.on(() => this.scheduleRender())
 
     this.render()
@@ -87,20 +108,20 @@ export class App {
   }
 
   seedChats() {
-    // dos workspaces para ver el color y el par/impar de las pestañas
+    // two workspaces to see the color and the even/odd tint of the tabs
     this.store.ensureWorkspace('decail')
-    const a = this.store.newChat({ title: 'bienvenida', agent: 'build' })
+    const a = this.store.newChat({ title: 'welcome', agent: 'build' })
     seedWelcome(a)
-    const b = this.store.newChat({ title: 'revisar tabbar', agent: 'build' })
+    const b = this.store.newChat({ title: 'review tabbar', agent: 'build' })
     seedDemo(b)
     const c = this.store.newChat({ title: 'fix cursor', agent: 'plan' })
-    c.system('el parpadeo del cursor vuelve al redimensionar', 'info')
+    c.system('cursor blinking comes back on resize', 'info')
 
     this.store.ensureWorkspace('api-gateway')
     const d = this.store.newChat({ title: 'endpoint /v2/users', agent: 'build' })
-    d.user('añade paginado al listado')
+    d.user('add pagination to the listing')
     d.assistant([
-      textPart('Listo, con `cursor` + `limit`. Devuelvo un diff.'),
+      textPart('Done, with `cursor` + `limit`. I return a diff.'),
       toolPart({ name: 'edit', title: 'src/routes/users.js', status: 'ok', meta: '+8 -2' }),
     ])
 
@@ -133,7 +154,7 @@ export class App {
     process.exit(0)
   }
 
-  // ------------------------------------------------------------------ tamaño
+  // ------------------------------------------------------------------ size
 
   get size() {
     const cols = this.out.columns || 80
@@ -154,10 +175,34 @@ export class App {
 
   emit() {
     this.scheduleRender()
+    // when the AI lands a tool result, guide messages go out with it
+    this.flushHintsOnTool()
     this.ensureTimer()
   }
 
-  /** Timer del spinner mientras hay streaming */
+  /** A guide message goes out as soon as a tool result lands */
+  flushHintsOnTool() {
+    const chat = this.store.active
+    if (!chat || !chat.busy) return
+    const last = chat.messages[chat.messages.length - 1]
+    if (!last || last.role !== 'assistant') return
+    let done = 0
+    for (const p of last.parts) {
+      if (p.type === 'tool' && p.status !== 'pending' && p.status !== 'running') done++
+    }
+    if (this._toolMsgId !== last.id) {
+      // first time we see this message: it becomes the starting point
+      this._toolMsgId = last.id
+      this._toolDone = done
+      return
+    }
+    if (done > this._toolDone) {
+      this._toolDone = done
+      if (this.pending.some((p) => p.chatId === chat.id && p.kind === 'hint')) this.flushHints(chat)
+    }
+  }
+
+  /** Spinner timer while streaming */
   ensureTimer() {
     const busy = this.store.chats.some((c) => c.busy)
     if (busy && !this.timer) {
@@ -178,12 +223,12 @@ export class App {
     const { w, h } = this.size
     const t = this.store.theme
 
-    // pantalla demasiado pequeña: aviso en lugar de romper el layout
+    // screen too small: a notice instead of breaking the layout
     if (h < MIN_HEIGHT || w < MIN_WIDTH) {
       const s = this.screen
       s.begin(w, h)
       s.clear({ bg: t.base.bg })
-      const msg = `necesito ${MIN_WIDTH}x${MIN_HEIGHT} — tengo ${w}x${h}`
+      const msg = `need ${MIN_WIDTH}x${MIN_HEIGHT} — I have ${w}x${h}`
       s.text(0, Math.floor(h / 2), msg, { fg: t.msgTool.err, bold: true }, w)
       s.flush()
       return
@@ -196,9 +241,15 @@ export class App {
     s.begin(layout.width, layout.height)
     s.clear({ bg: t.base.bg })
 
-    this.tabZones = renderTabbar(s, t, layout.tabbar, this.store, { spinnerFrame: this.frame })
+    this.tabZones = renderTabbar(s, t, layout.tabbar, this.store, {
+      spinnerFrame: this.frame,
+      hoverTabId: this.hoverTab,
+    })
     renderSeparator(s, t, layout.separator)
-    this.msgRender = renderMessages(s, t, layout.messages, chat)
+    this.msgRender = renderMessages(s, t, layout.messages, chat, {
+      hoverMsgId: this.hoverMsgId,
+      heldMsgId: this.heldMsgId,
+    })
     this.msgView = this.msgRender ? this.msgRender.view : null
     renderStatus(s, t, layout.status, {
       streaming: !!chat?.busy,
@@ -214,7 +265,7 @@ export class App {
       this.buffer,
       {
         focused: !this.store.overlay,
-        placeholder: streaming ? 'streaming… ⏎ encola otro mensaje' : 'Ask anything…',
+        placeholder: streaming ? 'streaming… ⏎ guide · ^⏎ queue' : 'Ask anything…',
         streaming,
         prefix: chat?.agent === 'plan' ? '◇ ' : t.glyphs.pointer + ' ',
       },
@@ -226,13 +277,26 @@ export class App {
       this.popupZones = []
     }
 
-    // mensajes en cola: se dibujan abajo, sin mezclarse con el historial
-    if (this.queue.length) {
-      renderQueued(s, t, layout.messages, this.queue, { spinnerFrame: this.frame })
+    // pending messages of the active chat: drawn at the bottom, without mixing
+    // into the history (other chats wait for their turn in silence)
+    const pendingItems = this.pending.filter((p) => p.chatId === chat?.id)
+    if (pendingItems.length) {
+      this.pendingZones = renderPending(s, t, layout.messages, pendingItems, {
+        mergeMode: this.mergeMode,
+        mergeSel: this.mergeSel,
+        spinnerFrame: this.frame,
+      })
+    } else {
+      this.pendingZones = []
+      if (this.mergeMode) {
+        this.mergeMode = false
+        this.mergeSel.clear()
+      }
     }
 
-    if (this.toast) {
-      renderToast(s, t, layout.messages, this.toast)
+    // notices: all at the top, stacked
+    if (this.toasts.length) {
+      renderToasts(s, t, layout.messages, this.toasts)
     }
 
     if (this.store.overlay) {
@@ -247,7 +311,7 @@ export class App {
       mode: this.store.agent,
       modeColor: this.store.agent === 'plan' ? t.info.plan : t.buttonToggle.onBg,
       cwd: this.shortCwd(),
-      // el tema ya no se muestra abajo: se ve en el selector (CTRL+T)
+      // the theme is no longer shown at the bottom: it lives in the picker (CTRL+G)
       workspace: this.store.workspace?.name,
       context: this.context ? Math.round(this.context) : undefined,
       tokens: this.tokens ? formatTokens(this.tokens) : '',
@@ -256,17 +320,17 @@ export class App {
     s.flush()
   }
 
-  /** Atajo: ruta corta del directorio actual */
-  /** CTRL+W: cierra el chat actual */
+  /** Shortcut: short path of the current directory */
+  /** CTRL+W: closes the current chat */
   closeChat() {
     const chat = this.store.active
     if (!chat) return
-    const cerrado = this.store.closeChat(chat.id)
-    if (!cerrado) {
-      this.showToast('no se puede cerrar el último chat', 'warn')
+    const closed = this.store.closeChat(chat.id)
+    if (!closed) {
+      this.showToast('cannot close the last chat', 'warn')
       return
     }
-    this.showToast(`chat cerrado: ${truncate(cerrado.title, 24)}`, 'ok')
+    this.showToast(`chat closed: ${truncate(closed.title, 24)}`, 'ok')
   }
 
   shortCwd() {
@@ -278,7 +342,7 @@ export class App {
 
   // ------------------------------------------------------------------ estado
 
-  /** Chat activo (atajo usado por comandos y herramientas) */
+  /** Active chat (shortcut used by commands and tools) */
   get chat() {
     return this.store.active
   }
@@ -297,7 +361,7 @@ export class App {
     this.context = Math.min(100, (chars / 32000) * 100)
   }
 
-  // ------------------------------------------------------------------ entrada
+  // ------------------------------------------------------------------ input
 
   onData = (chunk) => {
     const data = this.rest + chunk.toString('utf8')
@@ -319,24 +383,24 @@ export class App {
   onKey(ev) {
     const name = ev.name
 
-    // --- diálogo abierto: solo navega ---------------------------------------
+    // --- dialog open: it only navigates ---------------------------------------
     if (this.store.overlay) {
       this.onOverlayKey(ev)
       return
     }
 
-    // --- popup de autocompletado --------------------------------------------
-    // ⏎ completa el comando/fichero que estás escribiendo, y si ya queda un
-    // comando válido, lo lanza directamente.
+    // --- autocompletion popup ------------------------------------------------
+    // ⏎ completes the command/file you are typing, and when a valid command
+    // is left it runs it right away.
     if (this.popup && this.popup.items.length && name === 'enter') {
       this.applyPopup()
-      const texto = this.buffer.value.trim()
-      // si al completar queda un comando completo (sin parámetros que rellenar)
-      // se lanza directamente; si lleva un <placeholder>, se deja escribirlo
-      const listo = commands.some(
-        (c) => c.label.slice(1) === texto.slice(1) && !c.label.includes('<'),
+      const text = this.buffer.value.trim()
+      // if completing leaves a full command (no parameters to fill in) it runs
+      // directly; when it carries a <placeholder> you get to type it
+      const ready = commands.some(
+        (c) => c.label.slice(1) === text.slice(1) && !c.label.includes('<'),
       )
-      if (listo) this.submit()
+      if (ready) this.submit()
       return
     }
     if (this.popup && this.popup.items.length) {
@@ -346,11 +410,12 @@ export class App {
       if (name === 'tab') return this.applyPopup()
     }
 
-    // ⏎ envía. ⇧⏎, ⌥⏎ y ^j meten un salto de línea. ^⏎ lo pone en cola.
-    // (va antes de los atajos globales para que ctrl no se lo coma)
+    // ⏎ sends. ⇧⏎ and ⌥⏎ insert a newline (the box grows and wraps by words).
+    // ^⏎ queues it. ^j does nothing anymore.
+    // (it goes before the global shortcuts so ctrl does not eat it)
     if (name === 'enter' && (ev.alt || ev.shift)) {
       this.buffer.insert('\n')
-      this.inputLines = Math.min(6, this.buffer.lineCount)
+      this.syncInputHeight()
       this.afterEdit()
       return
     }
@@ -359,12 +424,13 @@ export class App {
       return
     }
 
-    // --- atajos globales ------------------------------------------------------
+    // --- global shortcuts ------------------------------------------------------
     if (ev.ctrl) {
       switch (name) {
-        case 'q': return this.quit()      // sigue funcionando, pero CTRL+C es el de salir
+        case 'q': return this.quit()      // still works, but CTRL+C is the one to exit
         case 'c': return this.quit()
-        case 't': return this.openThemePicker()
+        case 't': return this.newChat()
+        case 'g': return this.openThemePicker()
         case 'n': return this.newChat()
         case 'w': return this.closeChat()
         case 's': return this.openSessionPicker()
@@ -374,14 +440,6 @@ export class App {
         case 'down': return this.selectMessage(1)
         case 'left': return ev.shift ? this.store.cycleWorkspace(-1) : this.store.cycle(-1)
         case 'right': return ev.shift ? this.store.cycleWorkspace(1) : this.store.cycle(1)
-        case 'c':
-          this.buffer.value = ''
-          return this.afterEdit()
-        case 'j':
-          // ^j (LF) también mete salto de línea
-          this.buffer.insert('\n')
-          this.inputLines = Math.min(6, this.buffer.lineCount)
-          return this.afterEdit()
         case 'u': {
           const cur = this.buffer.lines[this.buffer.cy]
           this.buffer.lines[this.buffer.cy] = cur.slice(this.buffer.cx)
@@ -391,19 +449,20 @@ export class App {
       return
     }
 
-    // ⏎ envía. ⇧⏎, ⌥⏎ y ^⏎ meten un salto de línea.
-    if (name === 'enter' && (ev.alt || ev.shift || ev.ctrl)) {
-      this.buffer.insert('\n')
-      this.inputLines = Math.min(6, this.buffer.lineCount)
-      this.afterEdit()
-      return
-    }
-
     switch (name) {
       case 'escape':
-        if (this.token) {
-          this.token.abort()
-          this.setStatus('interrumpido', 'warn')
+        // with merge mode open, esc cancels the selection
+        if (this.mergeMode) {
+          this.mergeMode = false
+          this.mergeSel.clear()
+          this.scheduleRender()
+          return
+        }
+        // the turn of the chat being viewed is interrupted
+        const turn = this.store.active?.token || this.token
+        if (turn) {
+          turn.abort()
+          this.setStatus('interrupted', 'warn')
         }
         return
       case 'enter':
@@ -413,9 +472,11 @@ export class App {
         return this.toggleAgent()
       case 'backspace':
         this.buffer.backspace()
+        this.syncInputHeight()
         return this.afterEdit()
       case 'delete':
         this.buffer.del()
+        this.syncInputHeight()
         return this.afterEdit()
       case 'left':
         this.buffer.moveLeft()
@@ -424,14 +485,13 @@ export class App {
         this.buffer.moveRight()
         return this.afterEdit()
       case 'up':
-        if (this.buffer.cy > 0) this.buffer.moveUp()
+        // with wrapped text, ↑ moves through visual rows before pulling history
+        if (this.buffer.canUp()) this.buffer.moveUp()
         else this.historyPrev()
-        this.inputLines = Math.min(6, this.buffer.lineCount)
         return this.afterEdit()
       case 'down':
-        if (this.buffer.cy < this.buffer.lineCount - 1) this.buffer.moveDown()
+        if (this.buffer.canDown()) this.buffer.moveDown()
         else this.historyNext()
-        this.inputLines = Math.min(6, this.buffer.lineCount)
         return this.afterEdit()
       case 'home':
         this.buffer.home()
@@ -443,25 +503,30 @@ export class App {
         return this.scrollChat(5)
       case 'pagedown':
         return this.scrollChat(-5)
-      case 'ctrl+j':
-        this.buffer.insert('\n')
-        this.inputLines = Math.min(6, this.buffer.lineCount)
-        return this.afterEdit()
     }
 
-    // --- números: saltar a pestaña (solo con la caja vacía) ------------------
+    // --- numbers: jump to a tab (only with the box empty) ----------------------
     if (ev.text && /^[1-9]$/.test(ev.text) && this.buffer.blank) {
       return this.store.activate(Number(ev.text) - 1)
     }
 
     if (ev.text === 'o' && this.buffer.blank) return this.expandSelection()
 
-    // --- texto normal -------------------------------------------------------
+    // --- regular text ---------------------------------------------------------
     if (ev.text) {
       this.buffer.insert(ev.text)
-      this.inputLines = Math.min(6, this.buffer.lineCount)
+      this.syncInputHeight()
       this.afterEdit()
     }
+  }
+
+  /**
+   * The box measures its height in VISUAL ROWS (text wrapped by words):
+   * it grows up to 6 rows and from there it scrolls.
+   */
+  syncInputHeight() {
+    const width = Math.max(10, this.size.w - 4)
+    this.inputLines = Math.min(6, this.buffer.rows(width).length)
   }
 
   afterEdit() {
@@ -470,15 +535,15 @@ export class App {
     this.scheduleRender()
   }
 
-  // ------------------------------------------------------------------ ratón
+  // ------------------------------------------------------------------ mouse
 
-  /** Layout actual (el ratón puede llegar entre renders) */
+  /** Current layout (the mouse may arrive between renders) */
   currentLayout() {
     const { w, h } = this.size
     return computeLayout(w, h, this.inputLines, 1)
   }
 
-  /** Columna de la barra de scroll, o null si no hay histórico que mostrar */
+  /** Scroll bar column, or null when there is no history to show */
   scrollbarColumn() {
     const layout = this.currentLayout()
     const view = this.msgView
@@ -488,7 +553,7 @@ export class App {
     return { x: layout.messages.x + layout.messages.w - 1, y: layout.messages.y, h: layout.messages.h }
   }
 
-  /** Convierte una posición de pantalla en {line, col} dentro del historial */
+  /** Converts a screen position into {line, col} inside the history */
   hitMessages(x, y) {
     const view = this.msgView
     if (!view) return null
@@ -501,7 +566,7 @@ export class App {
     return { line: view.start + row, col: Math.max(0, x - view.x), row }
   }
 
-  /** Salta el scroll a la posición indicada (ratón sobre la barra) */
+  /** Jumps the scroll to the given position (mouse over the bar) */
   jumpScroll(mouseY) {
     const chat = this.store.active
     const view = this.msgView
@@ -510,16 +575,63 @@ export class App {
     if (maxScroll <= 0) return
     const rel = (mouseY - view.y) / Math.max(1, view.h)
     const clamped = Math.min(1, Math.max(0, rel))
-    // arriba del todo = historial antiguo (scroll máximo); abajo = final
+    // all the way up = old history (maximum scroll); bottom = the end
     chat.scroll = Math.round((1 - clamped) * maxScroll)
     chat.follow = chat.scroll === 0
     this.scheduleRender()
   }
 
+  /**
+   * Mouse motion (no button): lightens the tab or the own-message box that is
+   * underneath.
+   */
+  onHover(ev) {
+    const layout = this.currentLayout()
+    let changed = false
+
+    let tab = null
+    if (ev.y === layout.tabbar.y) {
+      const zone = this.tabZones.find((z) => ev.x >= z.x && ev.x < z.x + z.w)
+      tab = zone ? zone.chatId : null
+    }
+    if (tab !== this.hoverTab) {
+      this.hoverTab = tab
+      changed = true
+    }
+
+    const box = this.hitUserBox(ev.x, ev.y)
+    const msgId = box ? box.msgId : null
+    if (msgId !== this.hoverMsgId) {
+      this.hoverMsgId = msgId
+      changed = true
+    }
+
+    if (changed) this.scheduleRender()
+  }
+
+  /** Box of an own message under these coordinates (or null) */
+  hitUserBox(x, y) {
+    const render = this.msgRender
+    const view = this.msgView
+    if (!render || !render.boxes || !render.boxes.size || !view) return null
+    if (y < view.y || y >= view.y + view.h) return null
+    const absLine = view.start + (y - view.y)
+    const rel = x - view.x
+    for (const [msgId, box] of render.boxes) {
+      if (absLine < box.start || absLine > box.end) continue
+      if (rel < box.x0 || rel > box.x1) continue
+      return { msgId, ...box }
+    }
+    return null
+  }
+
   onMouse(ev) {
-    // --- popup de autocompletado: rueda y clic sobre las filas ---------------
+    // --- hover: follow the mouse across tabs and messages ---------------------
+    if (ev.action === 'move') return this.onHover(ev)
+
+    // --- autocompletion popup: wheel and click on the rows --------------------
     if (this.popup && this.popup.items.length) {
-      // rueda sobre el popup -> desplaza la selección
+      // wheel over the popup -> moves the selection
       if (ev.button === 'wheelUp' && ev.y <= this.currentLayout().status.y - 1 && ev.y > this.currentLayout().messages.y) {
         return movePopup(this.popup, -1)
       }
@@ -536,8 +648,9 @@ export class App {
       }
     }
 
-    // --- soltar el botón -----------------------------------------------------
+    // --- releasing the button --------------------------------------------------
     if (ev.action === 'up') {
+      this.heldMsgId = null
       if (this.scrollDrag) {
         this.scrollDrag = false
         this.scheduleRender()
@@ -550,7 +663,7 @@ export class App {
       return
     }
 
-    // --- arrastre ------------------------------------------------------------
+    // --- dragging ---------------------------------------------------------------
     if (this.scrollDrag && (ev.action === 'drag' || ev.action === 'move')) {
       this.jumpScroll(ev.y)
       return
@@ -567,16 +680,16 @@ export class App {
 
     if (ev.action !== 'down') return
 
-    // --- diálogo abierto: sus filas también son clicables -------------------
+    // --- dialog open: its rows are clickable too ------------------------------
     if (this.store.overlay) {
-      const zona = this.overlayZones.find((z) => ev.y === z.y && ev.x >= z.x && ev.x < z.x + z.w)
-      if (zona) {
+      const zone = this.overlayZones.find((z) => ev.y === z.y && ev.x >= z.x && ev.x < z.x + z.w)
+      if (zone) {
         const ov = this.store.overlay
-        ov.index = zona.index
+        ov.index = zone.index
         if (ov.type === 'themes') {
           this.previewThemeAt(ov.index)
           this.store.closeOverlay()
-          this.setStatus(`tema ${this.store.theme.name}`, 'ok')
+          this.setStatus(`theme ${this.store.theme.name}`, 'ok')
         } else if (ov.type === 'models') {
           this.previewModelAt(ov.index)
           this.store.closeOverlay()
@@ -592,23 +705,34 @@ export class App {
           this.store.closeOverlay()
         } else if (ov.type === 'cd') {
           this.cdEnter(ov.index)
+        } else if (ov.type === 'msg-actions') {
+          this.msgActionRun((ov.items || [])[ov.index])
         }
+        this.store.closeOverlay()
         return
       }
-      return // un clic fuera del diálogo no hace nada
+      return // a click outside the dialog does nothing
     }
 
+    // the wheel over the tab bar scrolls the tab window
+    if ((ev.button === 'wheelUp' || ev.button === 'wheelDown') && ev.y === this.currentLayout().tabbar.y) {
+      return this.store.scrollTabs(ev.button === 'wheelUp' ? -1 : 1)
+    }
     if (ev.button === 'wheelUp') return this.scrollChat(3)
     if (ev.button === 'wheelDown') return this.scrollChat(-3)
 
-    // un clic fuera del popup lo cierra (la lista solo tiene sentido mientras escribes)
+    // --- pending panel: send now / merge ---------------------------------------
+    const pz = this.pendingZones.find((z) => ev.y === z.y && ev.x >= z.x && ev.x < z.x + z.w)
+    if (pz) return this.onPendingClick(pz)
+
+    // a click outside the popup closes it (the list only makes sense while typing)
     const dentroInput = (() => {
       const l = this.currentLayout()
       return ev.y >= l.input.y && ev.y < l.input.y + l.input.h
     })()
     if (!dentroInput) this.popup = null
 
-    // --- barra de scroll: clic y arrastre -------------------------------------
+    // --- scroll bar: click and drag ----------------------------------------------
     const sb = this.scrollbarColumn()
     if (sb && ev.x === sb.x) {
       this.scrollDrag = true
@@ -619,33 +743,40 @@ export class App {
 
     const layout = this.currentLayout()
 
-    // --- pestañas -------------------------------------------------------------
+    // --- tabs -------------------------------------------------------------------
     if (ev.y === layout.tabbar.y) {
       for (const z of this.tabZones) {
         if (ev.x >= z.x && ev.x < z.x + z.w) {
-          if (z.chatId === '__new__') this.newChat()
-          else this.store.activate(this.store.chats.findIndex((c) => c.id === z.chatId))
+          if (z.chatId === '__prev__') return this.store.scrollTabs(-1)
+          if (z.chatId === '__next__') return this.store.scrollTabs(1)
+          if (z.chatId === '__new__') return this.newChat()
+          this.store.activate(this.store.chats.findIndex((c) => c.id === z.chatId))
           return
         }
       }
     }
 
-    // --- selección de texto en los mensajes ----------------------------------
+    // --- text selection in the messages --------------------------------------
     if (this.store.overlay) return
     if (ev.button !== 'left') return
+    // box of an own message: it stays bright and, when it is only a click
+    // (no dragging), the revert · fork · copy menu opens
+    const boxHit = this.hitUserBox(ev.x, ev.y)
+    if (boxHit) this.heldMsgId = boxHit.msgId
     const hit = this.hitMessages(ev.x, ev.y)
     if (hit) {
       const chat = this.store.active
       if (chat) {
         this.selecting = true
         chat.selecting = true
+        this.clickBox = boxHit ? boxHit.msgId : null
         chat.selection = { a: { line: hit.line, col: hit.col }, b: { line: hit.line, col: hit.col } }
         this.scheduleRender()
       }
     }
   }
 
-  /** Al soltar el ratón: copia lo seleccionado y avisa (éxito o fallo) */
+  /** On mouse release: copies the selection and notifies (success or failure) */
   finishSelection() {
     const chat = this.store.active
     this.selecting = false
@@ -653,15 +784,28 @@ export class App {
     chat.selecting = false
 
     const sel = normalizeSelection(chat.selection)
+    const boxId = this.clickBox
+    this.clickBox = null
     if (!sel) {
       chat.selection = null
-      this.scheduleRender()
+      // simple click on an own box: revert · fork · copy menu
+      if (boxId) {
+        this.openMsgMenu(boxId)
+        this.scheduleRender()
+        return
+      }
+      this.showToast('no text selected', 'warn')
       return
     }
     const text = selectedText(this.msgRender.lines, chat.selection).replace(/\s+$/, '')
     if (!text.trim()) {
       chat.selection = null
-      this.showToast('no se seleccionó texto', 'warn')
+      if (boxId) {
+        this.openMsgMenu(boxId)
+        this.scheduleRender()
+        return
+      }
+      this.showToast('no text selected', 'warn')
       return
     }
 
@@ -669,25 +813,32 @@ export class App {
     if (result && result.ok) {
       const words = text.trim().split(/\s+/).length
       const meta = result.via === 'OSC 52' ? ' (OSC 52)' : ''
-      this.showToast(`copiado: ${words} ${words === 1 ? 'línea' : 'palabras'}${meta}`, 'ok')
+      this.showToast(`copied: ${words} ${words === 1 ? 'word' : 'words'}${meta}`, 'ok')
     } else {
-      this.showToast(`no se pudo copiar — ${result?.reason || 'error'}`, 'err')
+      this.showToast(`could not copy — ${result?.reason || 'error'}`, 'err')
     }
     this.scheduleRender()
   }
 
-  /** Aviso flotante durante unos segundos */
+  /** Floating notice for a few seconds (they stack at the top, all at once) */
   showToast(text, kind = 'ok') {
-    this.toast = { text, kind }
-    if (this.toastTimer) clearTimeout(this.toastTimer)
-    this.toastTimer = setTimeout(() => {
-      this.toast = null
-      this.toastTimer = null
+    const id = ++this.toastSeq
+    this.toasts.push({ id, text, kind })
+    if (this.toasts.length > 4) this.toasts.shift()
+    setTimeout(() => {
+      const i = this.toasts.findIndex((t) => t.id === id)
+      if (i !== -1) this.toasts.splice(i, 1)
       if (this.running) this.render()
     }, 2600)
+    this.scheduleRender()
   }
 
-  // ------------------------------------------------------------------ acciones
+  /** The most recent notice (the tests look at it here) */
+  get toast() {
+    return this.toasts[this.toasts.length - 1] || null
+  }
+
+  // ------------------------------------------------------------------ actions
 
   scrollChat(delta) {
     const chat = this.store.active
@@ -721,25 +872,28 @@ export class App {
     const next = this.store.agent === 'build' ? 'plan' : 'build'
     this.store.setAgent(next)
     if (chat) chat.agent = next
-    this.setStatus(`modo ${next}`, 'info')
+    this.setStatus(`mode ${next}`, 'info')
   }
 
   newChat() {
-    const chat = this.store.newChat({ title: 'chat nuevo', agent: this.store.agent })
-    chat.system('nueva pestaña — escribe para empezar', 'info')
+    const chat = this.store.newChat({ title: 'new chat', agent: this.store.agent })
+    chat.system('new tab — type to start', 'info')
     this.buffer.value = ''
+    this.buffer.scrollY = 0
     this.inputLines = 1
-    this.setStatus('chat nuevo', 'ok')
+    this.mergeMode = false
+    this.mergeSel.clear()
+    this.setStatus('new chat', 'ok')
     return chat
   }
 
   clearChat() {
     const chat = this.store.active
     chat?.clear()
-    this.setStatus('historial vacío', 'ok')
+    this.setStatus('history cleared', 'ok')
   }
 
-  // ------------------------------------------------------------------ historial
+  // ------------------------------------------------------------------ history
 
   historyPrev() {
     if (!this.history.length) return
@@ -747,7 +901,8 @@ export class App {
     else this.historyIndex = Math.max(0, this.historyIndex - 1)
     this.buffer.value = this.history[this.historyIndex]
     this.buffer.cy = this.buffer.lineCount - 1
-    this.inputLines = Math.min(6, this.buffer.lineCount)
+    this.buffer.scrollY = 0
+    this.syncInputHeight()
   }
 
   historyNext() {
@@ -759,7 +914,8 @@ export class App {
     } else {
       this.buffer.value = this.history[this.historyIndex]
     }
-    this.inputLines = Math.min(6, this.buffer.lineCount)
+    this.buffer.scrollY = 0
+    this.syncInputHeight()
   }
 
   // ------------------------------------------------------------------ popup
@@ -769,7 +925,7 @@ export class App {
     if (token.startsWith('/')) {
       const items = matchCommands(token)
       this.popup = items.length
-        ? { kind: 'commands', title: 'comandos', items, index: 0, scrollTop: 0, start: this.buffer.cx - token.length, token }
+        ? { kind: 'commands', title: 'commands', items, index: 0, scrollTop: 0, start: this.buffer.cx - token.length, token }
         : null
     } else if (token.startsWith('@')) {
       const q = token.slice(1).toLowerCase()
@@ -777,14 +933,14 @@ export class App {
         .filter((f) => f.toLowerCase().includes(q))
         .map((f) => ({ label: f, desc: '' }))
       this.popup = items.length
-        ? { kind: 'files', title: 'ficheros', items, index: 0, scrollTop: 0, start: this.buffer.cx - token.length, token }
+        ? { kind: 'files', title: 'files', items, index: 0, scrollTop: 0, start: this.buffer.cx - token.length, token }
         : null
     } else {
       this.popup = null
     }
   }
 
-  /** Palabra bajo el cursor */
+  /** Word under the cursor */
   currentToken() {
     const line = this.buffer.lines[this.buffer.cy] || ''
     const before = Array.from(line).slice(0, this.buffer.cx).join('')
@@ -815,7 +971,7 @@ export class App {
   // ------------------------------------------------------------------ overlays
 
   openThemePicker() {
-    // se recuerda el tema actual para poder volver con esc
+    // the current theme is remembered to come back to it with esc
     this.themeBeforePicker = this.store.theme.name
     this.store.openOverlay({
       type: 'themes',
@@ -826,32 +982,31 @@ export class App {
   }
 
   /**
- * Selector de sesiones (CTRL+W / /sessions): TODOS los chats de todos los
-   workspaces. ⏎ abre el seleccionado (cambiando de workspace si hace falta) y
-   `x` lo cierra.
+ * Session picker (CTRL+W / /sessions): ALL the chats of all the workspaces.
+   ⏎ opens the selected one (switching workspace when needed) and `x` closes it.
   */
   openSessionPicker() {
     this.store.openOverlay(this.sessionsOverlay())
   }
 
-  /** Construye (o reconstruye) el diálogo de sesiones */
+  /** Builds (or rebuilds) the sessions dialog */
   sessionsOverlay() {
     const chats = this.store.chats
     const items = chats.map((c) => {
       const ws = this.store.workspaces.find((w) => w.id === c.workspaceId)
       return {
         label: truncate(c.title, 26),
-        desc: `${ws ? ws.name : '?'}${c.busy ? ' · en marcha' : ''} · ${c.messages.length} msg`,
+        desc: `${ws ? ws.name : '?'}${c.busy ? ' · running' : ''} · ${c.messages.length} msg`,
         chatId: c.id,
       }
     })
-    items.push({ label: '+ chat nuevo', desc: 'en este workspace', nuevo: true })
+    items.push({ label: '+ new chat', desc: 'in this workspace', nuevo: true })
     const actual = this.store.activeId
     let index = Math.max(0, chats.findIndex((c) => c.id === actual))
     return { type: 'sessions', minWidth: 56, index, scrollTop: 0, items }
   }
 
-  /** Abre el chat seleccionado (y su workspace si es de otro) */
+  /** Opens the selected chat (and its workspace when it belongs to another) */
   sessionOpen(item) {
     if (!item) return
     if (item.nuevo) {
@@ -861,24 +1016,24 @@ export class App {
     const chat = this.store.chats.find((c) => c.id === item.chatId)
     if (!chat) return
     this.store.activeWorkspace = chat.workspaceId
-    this.store.activeId = chat.id
+    this.store.activateChat(chat.id)
     this.store.emit('sessions')
   }
 
-  /** Cierra el chat seleccionado y deja la lista abierta */
+  /** Closes the selected chat and keeps the list open */
   sessionClose(item) {
     if (!item || item.nuevo) return
-    const cerrado = this.store.closeChat(item.chatId)
-    if (!cerrado) {
-      this.showToast('no se puede cerrar el último chat', 'warn')
+    const closed = this.store.closeChat(item.chatId)
+    if (!closed) {
+      this.showToast('cannot close the last chat', 'warn')
       return
     }
     this.store.openOverlay(this.sessionsOverlay())
-    this.showToast(`chat cerrado: ${truncate(cerrado.title, 24)}`, 'ok')
+    this.showToast(`chat closed: ${truncate(closed.title, 24)}`, 'ok')
     this.render()
   }
 
-  /** Selector de modelo (^D) */
+  /** Model picker (^D) */
   openModelPicker() {
     this.modelBefore = { provider: this.store.provider, model: this.store.model }
     const actual = `${this.store.provider}/${this.store.model}`
@@ -891,42 +1046,42 @@ export class App {
     })
   }
 
-  /** Aplica un modelo (vista previa o elección) */
+  /** Applies a model (preview or choice) */
   previewModel(name) {
     const m = models.find((x) => modelLabel(x) === name)
     if (!m) return
     this.store.provider = m.provider
     this.store.model = m.id
-    this.setStatus(`modelo ${name}`, 'info')
+    this.setStatus(`model ${name}`, 'info')
   }
 
-  /** Selector de workspaces (/workspace, CTRL+SHIFT+←→ alterna) */
+  /** Workspace picker (/workspace, CTRL+SHIFT+←→ switches) */
   openWorkspacePicker() {
     this.store.openOverlay(this.workspaceOverlay())
   }
 
-  /** Construye el diálogo de workspaces */
+  /** Builds the workspaces dialog */
   workspaceOverlay() {
-    const activo = this.store.activeWorkspace
+    const active = this.store.activeWorkspace
     const items = this.store.workspaces.map((w) => ({
       label: w.name,
-      desc: `${this.store.chatsFor(w.id).length} ${this.store.chatsFor(w.id).length === 1 ? 'chat' : 'chats'}${w.id === activo ? ' · actual' : ''}`,
+      desc: `${this.store.chatsFor(w.id).length} ${this.store.chatsFor(w.id).length === 1 ? 'chat' : 'chats'}${w.id === active ? ' · current' : ''}`,
       color: w.color,
       wsId: w.id,
     }))
-    items.push({ label: '+ workspace nuevo', desc: `se llamará ws-${this.store.workspaces.length + 1}`, nuevo: true })
-    const index = Math.max(0, this.store.workspaces.findIndex((w) => w.id === activo))
+    items.push({ label: '+ new workspace', desc: `it will be named ws-${this.store.workspaces.length + 1}`, nuevo: true })
+    const index = Math.max(0, this.store.workspaces.findIndex((w) => w.id === active))
     return { type: 'workspaces', minWidth: 52, index, scrollTop: 0, items }
   }
 
-  /** Cambia al workspace seleccionado (o crea uno nuevo) */
+  /** Switches to the selected workspace (or creates a new one) */
   workspaceOpen(item) {
     if (!item) return
     if (item.nuevo) {
-      const nombre = `ws-${this.store.workspaces.length + 1}`
-      const ws = this.store.ensureWorkspace(nombre)
+      const name = `ws-${this.store.workspaces.length + 1}`
+      const ws = this.store.ensureWorkspace(name)
       if (!this.store.activeChats.length) {
-        this.newChat().system(`workspace ${ws.name} creado`, 'info')
+        this.newChat().system(`workspace ${ws.name} created`, 'info')
       }
       this.setStatus(`workspace ${ws.name}`, 'ok')
       return
@@ -941,25 +1096,25 @@ export class App {
     this.setStatus(`workspace ${ws.name}`, 'ok')
   }
 
-  /** Abre el navegador de carpetas en el directorio actual */
+  /** Opens the folder browser in the current directory */
   openCd() {
     this.cwdBefore = this.store.cwd
     this.store.openOverlay(this.cdOverlay(this.store.cwd, 0))
   }
 
-  /** Construye el diálogo de carpetas para un directorio */
+  /** Builds the folder dialog for a directory */
   cdOverlay(dir, index = 0) {
     const items = []
-    const padre = parentDir(dir)
-    if (padre) items.push({ label: '../', desc: 'subir un nivel', dir: padre })
+    const parent = parentDir(dir)
+    if (parent) items.push({ label: '../', desc: 'go up one level', dir: parent })
     for (const d of listDirs(dir)) {
       items.push({
         label: d.name + '/',
-        desc: d.dirs ? `${d.dirs} ${d.dirs === 1 ? 'carpeta' : 'carpetas'}` : 'vacía',
+        desc: d.dirs ? `${d.dirs} ${d.dirs === 1 ? 'folder' : 'folders'}` : 'empty',
         dir: d.full,
       })
     }
-    if (items.length === 1) items.push({ label: '.', desc: 'aquí no hay carpetas', dir, noop: true })
+    if (items.length === 1) items.push({ label: '.', desc: 'there are no folders here', dir, noop: true })
     return {
       type: 'cd',
       minWidth: 52,
@@ -970,7 +1125,7 @@ export class App {
     }
   }
 
-  /** Entra en la carpeta seleccionada y refresca la lista */
+  /** Enters the selected folder and refreshes the list */
   cdEnter(index) {
     const ov = this.store.overlay
     if (!ov || ov.type !== 'cd') return
@@ -979,22 +1134,22 @@ export class App {
     try {
       process.chdir(item.dir)
       this.store.cwd = process.cwd()
-      const nuevo = this.cdOverlay(item.dir, 0)
-      this.store.openOverlay(nuevo)
+      const fresh = this.cdOverlay(item.dir, 0)
+      this.store.openOverlay(fresh)
       this.render()
       return
     } catch (err) {
-      this.showToast(`no se puede entrar: ${err.message}`, 'err')
+      this.showToast(`cannot enter: ${err.message}`, 'err')
     }
   }
 
-  /** Aplica un tema en modo preview (sin cerrar el selector) */
+  /** Applies a theme in preview mode (without closing the picker) */
   previewTheme(name) {
     this.store.setTheme(name)
-    this.setStatus(`vista previa: ${name}`, 'info')
+    this.setStatus(`preview: ${name}`, 'info')
   }
 
-  /** Preview según la fila seleccionada del selector */
+  /** Preview according to the selected row of the picker */
   previewThemeAt(index) {
     const ov = this.store.overlay
     if (!ov || ov.type !== 'themes') return
@@ -1002,7 +1157,7 @@ export class App {
     if (item && item.desc) this.previewTheme(item.desc)
   }
 
-  /** Vista previa del modelo según la fila seleccionada */
+  /** Model preview according to the selected row */
   previewModelAt(index) {
     const ov = this.store.overlay
     if (!ov || ov.type !== 'models') return
@@ -1013,24 +1168,24 @@ export class App {
   onOverlayKey(ev) {
     const ov = this.store.overlay
     const items = ov.items || []
-    // ⇧⏎ / ⌥⏎ / ^⏎ no hacen nada en un diálogo (no deben cerrarlo)
+    // ⇧⏎ / ⌥⏎ / ^⏎ do nothing in a dialog (they must not close it)
     if (ev.name === 'enter' && (ev.alt || ev.shift || ev.ctrl)) return
-    // en el selector de sesiones, "x" cierra el chat seleccionado
+    // in the sessions picker, "x" closes the selected chat
     if (ov.type === 'sessions' && (ev.name === 'x' || ev.text === 'x')) {
       this.sessionClose(items[ov.index])
       return
     }
     switch (ev.name) {
       case 'escape':
-        // esc deja el tema que había antes de abrir el selector
+        // esc leaves the theme that was set before opening the picker
         if (ov.type === 'themes' && this.themeBeforePicker) {
           this.store.setTheme(this.themeBeforePicker)
-          this.setStatus(`tema ${this.store.theme.name}`, 'ok')
+          this.setStatus(`theme ${this.store.theme.name}`, 'ok')
         }
         if (ov.type === 'models' && this.modelBefore) {
           this.store.provider = this.modelBefore.provider
           this.store.model = this.modelBefore.model
-          this.setStatus(`modelo ${this.store.provider}/${this.store.model}`, 'ok')
+          this.setStatus(`model ${this.store.provider}/${this.store.model}`, 'ok')
         }
         if (ov.type === 'cd') this.cdClose()
         this.store.closeOverlay()
@@ -1073,6 +1228,11 @@ export class App {
           this.store.closeOverlay()
           return
         }
+        if (ov.type === 'msg-actions') {
+          this.msgActionRun(items[ov.index])
+          this.store.closeOverlay()
+          return
+        }
         {
           const item = items[ov.index]
           if (ov.type === 'themes' && item) {
@@ -1085,33 +1245,67 @@ export class App {
     }
   }
 
-  /** Cierra el navegador de carpetas avisando del cambio */
+  /** Closes the folder browser reporting the change */
   cdClose() {
     if (this.store.cwd !== this.cwdBefore) {
-      this.store.active?.system(`carpeta: ${shortPath(this.store.cwd)}`, 'info')
+      this.store.active?.system(`folder: ${shortPath(this.store.cwd)}`, 'info')
       this.setStatus(shortPath(this.store.cwd), 'ok')
     }
   }
 
-  // ------------------------------------------------------------------ enviar
+  // ------------------------------------------------------------------ sending
 
-  /** Mete el mensaje en cola: se enviará cuando la IA acabe */
+  /** The tab title is deduced from the first user message */
+  deduceTitle(chat, text) {
+    if (chat.messages.filter((m) => m.role === 'user').length === 0) {
+      chat.title = truncate(text.split('\n')[0], 24)
+    }
+  }
+
+  /**
+   * Sends a message right away: it enters the history and gets answered as soon
+   * as the AI is free (when it is busy, right after its turn).
+   * `record: false` to not save it again in the prompt history.
+   */
+  sendNow(text, chat, record = true) {
+    if (!chat) return
+    if (record) {
+      this.history.push(text)
+      this.historyIndex = -1
+    }
+    this.deduceTitle(chat, text)
+    chat.user(text)
+    this.ready.push({ text, chatId: chat.id })
+    this.dispatchNext()
+    this.scheduleRender()
+  }
+
+  /** Takes a pending item out of the panel and sends it now ("send now") */
+  sendNowItem(item) {
+    if (!item) return
+    this.pending = this.pending.filter((p) => p !== item)
+    const chat = this.store.chats.find((c) => c.id === item.chatId) || this.store.active
+    this.showToast('sent now', 'ok')
+    this.sendNow(item.text, chat, false)
+  }
+
+  /** ^⏎: queued message. When the AI is busy it waits; otherwise it goes out now. */
   enqueue() {
     const text = this.buffer.value.trim()
     if (!text) return
-    this.queue.push({ text, at: Date.now() })
     this.buffer.value = ''
     this.inputLines = 1
+    this.popup = null
     this.history.push(text)
     this.historyIndex = -1
-    this.popup = null
     const chat = this.store.active
     if (!chat) return
-    // si la IA está ocupada se queda dibujado abajo; si no, sale ya
     if (chat.busy) {
-      this.setStatus(`${this.queue.length} en cola`, 'warn')
+      this.pending.push({ text, kind: 'queued', chatId: chat.id, at: Date.now() })
+      this.setStatus(`${this.pending.length} pending`, 'warn')
     } else {
-      this.processQueue(text)
+      // free: it goes out now (the prompt history already has it)
+      this.sendNow(text, chat, false)
     }
     this.scheduleRender()
   }
@@ -1128,16 +1322,16 @@ export class App {
     if (text.startsWith('/')) {
       const [cmd, ...rest] = text.slice(1).split(/\s+/)
       const body = text.slice(1)
-      // primero el comando exacto; si no, el más específico (con argumentos
-      // gana al genérico: "/workspace algo" no debe abrir el selector)
-      const porPrefijo = commands
+      // first the exact command; if not, the most specific one (one with arguments
+      // beats the generic one: "/workspace something" must not open the picker)
+      const byPrefix = commands
         .filter((c) => c.label.slice(1).split(' ')[0] === cmd)
         .sort((a, b) => b.label.length - a.label.length)
-      const match = commands.find((c) => c.label.slice(1) === body) || porPrefijo[0]
+      const match = commands.find((c) => c.label.slice(1) === body) || byPrefix[0]
       if (match) {
         await runCommand(this, match.run, rest.join(' '))
       } else {
-        this.store.active?.system(`comando desconocido: /${cmd}`, 'error')
+        this.store.active?.system(`unknown command: /${cmd}`, 'error')
       }
       this.afterEdit()
       return
@@ -1146,55 +1340,212 @@ export class App {
     const chat = this.store.active
     if (!chat) return
 
-    // el título de la pestaña se deduce del primer mensaje
-    if (chat.messages.filter((m) => m.role === 'user').length === 0) {
-      chat.title = truncate(text.split('\n')[0], 24)
-    }
+    this.deduceTitle(chat, text)
 
     if (chat.busy) {
-      // la IA está ocupada: se queda en cola y se dibuja abajo
-      this.queue.push({ text, at: Date.now() })
-      this.setStatus(`${this.queue.length} en cola`, 'warn')
-      this.estimateTokens()
+      // the AI is busy: guide message, it goes out with a tool result or
+      // when it ends (whichever comes first)
+      this.pending.push({ text, kind: 'hint', chatId: chat.id, at: Date.now() })
+      this.setStatus(`${this.pending.length} pending`, 'warn')
       this.scheduleRender()
       return
     }
 
-    // libre: processQueue es quien mete el mensaje en el historial
-    await this.processQueue(text)
+    // free: it goes out now (the prompt history already has it)
+    this.sendNow(text, chat, false)
   }
 
-  async processQueue(text) {
-    while (text) {
-      const chat = this.store.active
-      if (!chat) return
-      // el texto puede venir como {text} (en cola) o como string (directo)
-      const mensaje = typeof text === 'string' ? text : text.text
-      const token = new Token()
-      this.token = token
-      chat.setBusy(true)
-      // al empezar a procesarlo deja de estar "en cola"
-      this.queue = this.queue.filter((q) => q.text !== mensaje)
-      this.ensureTimer()
-      this.estimateTokens()
-      this.scheduleRender()
-
-      try {
-        // el mensaje entra en el historial cuando le toca salir, no antes
-        chat.user(mensaje)
-        await runTurn(chat, mensaje, this, token)
-      } catch (err) {
-        chat.system('error: ' + err.message, 'error')
+  /** Processes the already sent messages, one by one (per chat: every tab can
+   * answer at the same time as another) */
+  dispatchNext(skipChatId = null) {
+    if (this.dispatching) return
+    if (!this.ready.length) return
+    this.dispatching = true
+    try {
+      for (let i = 0; i < this.ready.length; ) {
+        const item = this.ready[i]
+        const chat = this.store.chats.find((c) => c.id === item.chatId)
+        if (!chat) {
+          this.ready.splice(i, 1)
+          continue
+        }
+        // its turn goes through elsewhere, or it was just canceled: it keeps waiting
+        if (chat.busy || chat.id === skipChatId) {
+          i++
+          continue
+        }
+        this.ready.splice(i, 1)
+        void this.runTurnFor(chat, item.text)
       }
-
-      chat.setBusy(false)
-      this.token = null
-      this.estimateTokens()
-      this.ensureTimer()
-      this.scheduleRender()
-
-      text = this.queue.shift()
+    } finally {
+      this.dispatching = false
     }
+  }
+
+  /** A reply turn over a chat (AI engine) */
+  async runTurnFor(chat, text) {
+    const token = new Token()
+    this.token = token
+    chat.token = token
+    chat.setBusy(true)
+    this.ensureTimer()
+    this.estimateTokens()
+    this.scheduleRender()
+
+    try {
+      await runTurn(chat, text, this, token)
+    } catch (err) {
+      chat.system('error: ' + err.message, 'error')
+    }
+
+    chat.setBusy(false)
+    chat.token = null
+    if (this.token === token) this.token = null
+    this.estimateTokens()
+    this.ensureTimer()
+    this.scheduleRender()
+
+    // when it has been interrupted, nothing else goes out: pending ones stay put
+    if (token.aborted) {
+      this.dispatchNext(chat.id)
+      return
+    }
+    this.onTurnEnd(chat)
+    this.dispatchNext()
+  }
+
+  /**
+   * The AI ends on its own: guide messages ALL go out at once and queued ones
+   * one by one (never on a cancellation).
+   */
+  onTurnEnd(chat) {
+    this.flushHints(chat)
+    const next = this.pending.find((p) => p.chatId === chat.id && p.kind === 'queued')
+    if (next) {
+      this.pending = this.pending.filter((p) => p !== next)
+      chat.user(next.text)
+      this.ready.push({ text: next.text, chatId: chat.id })
+    }
+  }
+
+  /** Guide messages all go out at once */
+  flushHints(chat) {
+    const hints = this.pending.filter((p) => p.chatId === chat.id && p.kind === 'hint')
+    if (!hints.length) return
+    this.pending = this.pending.filter((p) => !hints.includes(p))
+    for (const h of hints) {
+      chat.user(h.text)
+      this.ready.push({ text: h.text, chatId: chat.id })
+    }
+    this.showToast(hints.length === 1 ? 'hint sent' : `${hints.length} hints sent`, 'ok')
+  }
+
+  // ------------------------------------------------------------------ pending
+
+  /** Pending messages of the active chat (what the panel draws) */
+  pendingItems() {
+    const chat = this.store.active
+    return this.pending.filter((p) => p.chatId === chat?.id)
+  }
+
+  /** Click over the pending panel */
+  onPendingClick(zone) {
+    if (zone.kind === 'merge') {
+      this.mergeMode = true
+      this.mergeSel.clear()
+      this.scheduleRender()
+      return
+    }
+    if (zone.kind === 'cancel') {
+      this.mergeMode = false
+      this.mergeSel.clear()
+      this.scheduleRender()
+      return
+    }
+    if (zone.kind === 'confirm') {
+      this.mergeConfirm()
+      return
+    }
+    const items = this.pendingItems()
+    const item = items[zone.index]
+    if (!item) return
+    if (this.mergeMode) {
+      // merge mode: they are marked and joined
+      if (this.mergeSel.has(zone.index)) this.mergeSel.delete(zone.index)
+      else this.mergeSel.add(zone.index)
+      this.scheduleRender()
+      return
+    }
+    this.sendNowItem(item)
+  }
+
+  /** Joins the marked pending ones into a single message */
+  mergeConfirm() {
+    const items = this.pendingItems()
+    const chosen = items.filter((_, i) => this.mergeSel.has(i))
+    if (chosen.length >= 2) {
+      const merged = {
+        text: chosen.map((e) => e.text).join('\n'),
+        kind: chosen[0].kind,
+        chatId: chosen[0].chatId,
+        at: Date.now(),
+      }
+      this.pending = this.pending.filter((p) => !chosen.includes(p))
+      this.pending.push(merged)
+      this.showToast(`merged ${chosen.length} messages`, 'ok')
+    }
+    this.mergeMode = false
+    this.mergeSel.clear()
+    this.scheduleRender()
+  }
+
+  // ------------------------------------------------------------------ message menu
+
+  /** Menu over an own message: revert · fork · copy */
+  openMsgMenu(msgId) {
+    this.msgActionId = msgId
+    this.store.openOverlay({
+      type: 'msg-actions',
+      minWidth: 44,
+      index: 0,
+      scrollTop: 0,
+      items: [
+        { label: 'revert', desc: 'go back: drop this message and all after it' },
+        { label: 'fork', desc: 'duplicate the conversation up to here' },
+        { label: 'copy', desc: 'copy to clipboard' },
+      ],
+    })
+  }
+
+  /** Applies the chosen action of the menu */
+  msgActionRun(item) {
+    const chat = this.store.active
+    const msg = chat?.messages.find((m) => m.id === this.msgActionId)
+    if (!chat || !msg) return
+    if (item.label === 'revert') {
+      if (chat.busy) chat.token?.abort()
+      const removed = chat.revertTo(msg.id)
+      this.showToast(removed ? `reverted ${removed} message${removed === 1 ? '' : 's'}` : 'nothing to revert', removed ? 'ok' : 'warn')
+      this.setStatus(removed ? `reverted ${removed}` : 'nothing to revert', 'ok')
+    } else if (item.label === 'fork') {
+      const upto = chat.messages.findIndex((m) => m.id === msg.id)
+      const forked = this.store.forkChat(chat, msg.id)
+      forked.title = truncate(`${chat.title} fork`, 26)
+      this.showToast(`forked ${upto + 1} messages`, 'ok')
+      this.setStatus(`fork: ${forked.title}`, 'ok')
+    } else if (item.label === 'copy') {
+      const text = msg.parts.map((p) => p.text || '').join('\n').replace(/\s+$/, '')
+      const result = this.copier(text, this.out)
+      if (result && result.ok) {
+        const words = text.trim().split(/\s+/).length
+        const via = result.via === 'OSC 52' ? ' (OSC 52)' : ''
+        this.showToast(`copied: ${words} ${words === 1 ? 'word' : 'words'}${via}`, 'ok')
+      } else {
+        this.showToast(`could not copy — ${result?.reason || 'error'}`, 'err')
+      }
+    }
+    this.msgActionId = null
+    this.scheduleRender()
   }
 }
 

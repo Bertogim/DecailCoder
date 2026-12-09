@@ -1,10 +1,10 @@
 // ---------------------------------------------------------------------------
-// ansi.js — secuencias de escape, colores y helpers de estilo
+// ansi.js — escape sequences, colors and style helpers
 // ---------------------------------------------------------------------------
 
 export const ESC = '\x1b['
 
-/** Colores ANSI por nombre (xterm), útiles como fallback */
+/** ANSI colors by name (xterm), useful as a fallback */
 export const NAMED = {
   black: 0, red: 1, green: 2, yellow: 3, blue: 4,
   magenta: 5, cyan: 6, white: 7, gray: 8, grey: 8,
@@ -22,7 +22,7 @@ export function hexToRgb(hex) {
   return { r: (n >> 16) & 255, g: (n >> 8) & 255, b: n & 255 }
 }
 
-/** Color ANSI 256 desde hex (para terminales sin truecolor) */
+/** 256-color ANSI from hex (for terminals without truecolor) */
 export function hexTo256(hex) {
   const rgb = hexToRgb(hex)
   if (!rgb) return null
@@ -35,7 +35,7 @@ export function hexTo256(hex) {
   return 16 + 36 * Math.round((r / 255) * 5) + 6 * Math.round((g / 255) * 5) + Math.round((b / 255) * 5)
 }
 
-/** Construye el código SGR para un estilo plano {fg,bg,bold,...} */
+/** Builds the SGR code for a flat style {fg,bg,bold,...} */
 export function styleToSgr(style, use256 = false) {
   if (!style) return ''
   const codes = []
@@ -72,8 +72,8 @@ export function rgbToHex({ r, g, b }) {
 }
 
 /**
- * Mezcla dos colores hexadecimales. t=0 -> a, t=1 -> b.
- * Sirve para aclarar u oscurecer un color de acento sobre un fondo.
+ * Mixes two hex colors. t=0 -> a, t=1 -> b.
+ * Useful to lighten or darken an accent color over a background.
  */
 export function mixHex(a, b, t) {
   const ca = hexToRgb(a)
@@ -87,29 +87,31 @@ export function mixHex(a, b, t) {
   })
 }
 
-/** Aclara un color (mezcla con blanco) */
+/** Lightens a color (mixes with white) */
 export function lighten(hex, amount) {
   return mixHex(hex, '#ffffff', amount)
 }
 
-/** Oscurece un color (mezcla con negro) */
+/** Darkens a color (mixes with black) */
 export function darken(hex, amount) {
   return mixHex(hex, '#000000', amount)
 }
 
-/** Secuencias de control de pantalla/tty */
+/** Screen/tty control sequences */
 export const ENTER_ALT = ESC + '?1049h'
 export const EXIT_ALT = ESC + '?1049l'
 export const HIDE_CURSOR = ESC + '?25l'
 export const SHOW_CURSOR = ESC + '?25h'
-export const MOUSE_ON = ESC + '?1000h' + ESC + '?1002h' + ESC + '?1006h'
-export const MOUSE_OFF = ESC + '?1000l' + ESC + '?1002l' + ESC + '?1006l'
+// 1003 = any-motion: without it the terminal does not report the mouse
+// when no button is pressed, and hover needs it for tabs and messages.
+export const MOUSE_ON = ESC + '?1000h' + ESC + '?1002h' + ESC + '?1003h' + ESC + '?1006h'
+export const MOUSE_OFF = ESC + '?1000l' + ESC + '?1002l' + ESC + '?1003l' + ESC + '?1006l'
 export const BRACKET_PASTE_ON = ESC + '?2004h'
 export const BRACKET_PASTE_OFF = ESC + '?2004l'
 
-// --- protocolo de teclado: permite distinguir ⇧⏎ de ⏎ -----------------------
-// Mejora progresiva: los terminales que no lo soportan ignoran la secuencia y
-// todo sigue funcionando igual (⇧⏎ seguirá enviando \r).
+// --- keyboard protocol: lets us tell ⇧⏎ apart from ⏎ -----------------------
+// Progressive enhancement: terminals without support ignore the sequence and
+// everything keeps working (⇧⏎ will still send \r).
 export const KITTY_KEYS_ON = ESC + '>1u' // kitty/ghostty/wezterm/foot
 export const KITTY_KEYS_OFF = ESC + '<u'
 export const MODIFY_OTHER_ON = ESC + '>4;2m' // xterm modifyOtherKeys
@@ -121,7 +123,7 @@ export function moveTo(row, col) {
   return ESC + (row + 1) + ';' + (col + 1) + 'H'
 }
 
-/** Limpia desde el cursor hasta el final de línea */
+/** Clears from the cursor to the end of the line */
 export const CLEAR_EOL = ESC + 'K'
 
 /** Caracteres de caja, con y sin esquinas redondeadas */
