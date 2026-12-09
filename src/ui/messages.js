@@ -571,48 +571,38 @@ export function moveSelection(chat, dir) {
   chat.follow = false
 }
 // ---------------------------------------------------------------------------
-// Pending messages: guide (⏎ with the AI busy) and queue (^⏎)
+// Pending messages, in two notification windows at the top of the history:
 //
-//   · guide  (▸) → goes out as soon as a tool result lands, or when the AI ends
-//   · queued (◇) → waits for the AI to finish EVERYTHING, sent one by one
-//   · click on a row = "send now" (it goes out right away)
-//   · ⧉ turns on merge mode: several are marked and ✓ joins them into a single
-//     message, ✗ (or esc) cancels
+//   · guides (▸)  → top LEFT  · they all go out at once, with any tool result
+//                   or when the AI ends the turn. They are never merged.
+//   · queued (◇)  → top RIGHT · they wait for the AI to finish EVERYTHING and
+//                   then go out ONE BY ONE. Only these can be merged (⧉/✓).
+//
+// A click on a row is "send now" (it goes out right away). Interrupting (esc)
+// releases neither: only a real completion does.
 // ---------------------------------------------------------------------------
 
-/** Maximum rows the panel shows */
+/** Maximum rows every window shows */
 const MAX_PENDING = 4
 
-/**
- * Draws the pending panel at the bottom of the history.
- * @param {Array<{text:string, kind:'hint'|'queued'}>} pending of the active chat
- * @param {object} [opts] {mergeMode, mergeSel}
- * @returns {Array<{kind:string, index?:number, x, y, w}>} clickable zones
- */
-export function renderPending(screen, t, rect, pending, opts = {}) {
-  if (!pending || !pending.length) return []
+/** Height (rows) of a window with n visible items: title + rows + hint */
+function windowH(n) {
+  return n + 3
+}
 
-  const mergeMode = !!opts.mergeMode
-  const sel = opts.mergeSel || new Set()
-  const shown = pending.slice(-MAX_PENDING)
-  const firstIdx = pending.length - shown.length
-  const widths = shown.map((p) => strWidth(p.text))
-  const boxW = Math.min(rect.w - 2, Math.max(34, Math.max(...widths) + 18))
-  const boxH = shown.length + 3 // title + rows + hint
-  const bx = rect.x + 1
-  // glued to the bottom of the message area
-  const by = rect.y + rect.h - boxH
-
+/** Common frame: opaque background, border and side bars */
+function frame(screen, t, bx, by, boxW, boxH, color) {
   const bg = t.status.bg
-  const border = { fg: t.msgTool.run, bg }
-  const zones = []
-
+  const border = { fg: color, bg }
   screen.fill(bx - 1, by - 1, boxW + 2, boxH + 1, { bg: t.base.bg })
   screen.fill(bx, by, boxW, boxH, { bg })
+  return { bg, border }
+}
 
-  // --- title + merge button -----------------------------------------------
-  const title = ` pending (${pending.length}) `
-  const action = mergeMode ? ' ✓ ' : ' ⧉ '
+/** Title row, with an optional action button (⧉ / ✓) at its right end */
+function titleRow(screen, t, bx, by, boxW, title, action, color) {
+  const bg = t.status.bg
+  const border = { fg: color, bg }
   const labelW = Math.max(0, boxW - 2 - strWidth(title) - strWidth(action))
   screen.text(
     bx,
@@ -621,44 +611,130 @@ export function renderPending(screen, t, rect, pending, opts = {}) {
     border,
     boxW,
   )
+  const ax = bx + 1 + strWidth(title) + labelW
+  return { x: ax, y: by, w: strWidth(action) }
+}
+
+/** Bottom row: a hint written over the closing border (✗ when merging) */
+function hintRow(screen, t, bx, by, boxW, hint, cancel, color) {
+  const bg = t.status.bg
+  const border = { fg: color, bg }
+  screen.text(bx, by, BOX.rounded.bl + BOX.rounded.h.repeat(boxW - 2) + BOX.rounded.br, border, boxW)
+  let zone = null
+  if (cancel) {
+    screen.text(bx + 1, by, '✗', { fg: t.msgTool.err, bg, bold: true }, 1)
+    zone = { kind: 'cancel', x: bx + 1, y: by, w: 1 }
+  }
+  screen.text(bx + 2, by, hint, { fg: t.msgTool.meta, bg, dim: true }, Math.max(0, boxW - 3))
+  return zone
+}
+
+/** Window width for a set of items: enough for number + glyph + text */
+function boxWidthFor(rect, shown, extra, maxW) {
+  const widths = shown.map((p) => strWidth(p.text))
+  const cap = Math.max(10, Math.min(maxW || rect.w - 2, rect.w - 2))
+  return Math.min(cap, Math.max(extra, Math.max(...widths, 0) + extra))
+}
+
+/**
+ * Guides window, at the TOP LEFT of the message area. Never mergeable.
+ * @returns {Array<{kind:string, index?:number, x, y, w}>} clickable zones
+ */
+export function renderGuides(screen, t, rect, guides, maxW) {
+  if (!guides || !guides.length) return []
+  const shown = guides.slice(-MAX_PENDING)
+  const firstIdx = guides.length - shown.length
+  const boxW = boxWidthFor(rect, shown, 16, maxW)
+  const boxH = windowH(shown.length)
+  const bx = rect.x + 1
+  const by = rect.y + 1
+  const { bg, border } = frame(screen, t, bx, by, boxW, boxH, t.status.accent)
+  const zones = []
+
+  titleRow(screen, t, bx, by, boxW, ` guides (${guides.length}) `, ' ', t.status.accent)
+
+  for (let r = 0; r < shown.length; r++) {
+    const row = by + 1 + r
+    screen.text(bx, row, BOX.rounded.v, border, 1)
+    screen.text(bx + boxW - 1, row, BOX.rounded.v, border, 1)
+    const order = `${firstIdx + r + 1} ▸ `
+    screen.text(bx + 2, row, order, { fg: t.status.accent, bg, bold: true }, strWidth(order))
+    const tx = bx + 2 + strWidth(order)
+    const tw = Math.max(0, boxW - (tx - bx) - 2)
+    screen.text(tx, row, truncate(shown[r].text, tw), { fg: t.msgTool.args, bg }, tw)
+    zones.push({ kind: 'send-guide', index: firstIdx + r, x: bx + 1, y: row, w: boxW - 2 })
+  }
+
+  hintRow(screen, t, bx, by + boxH - 1, boxW, ' click = send now ', false, t.status.accent)
+  return zones
+}
+
+/**
+ * Queued window, at the TOP RIGHT of the message area. The only mergeable one.
+ * @param {object} [opts] {mergeMode, mergeSel}
+ * @returns {Array<{kind:string, index?:number, x, y, w}>} clickable zones
+ */
+export function renderQueued(screen, t, rect, queued, opts = {}, maxW) {
+  if (!queued || !queued.length) return []
+  const mergeMode = !!opts.mergeMode
+  const sel = opts.mergeSel || new Set()
+  const shown = queued.slice(-MAX_PENDING)
+  const firstIdx = queued.length - shown.length
+  const boxW = boxWidthFor(rect, shown, mergeMode ? 24 : 18, maxW)
+  const boxH = windowH(shown.length)
+  const bx = rect.x + rect.w - boxW - 1
+  const by = rect.y + 1
+  const { bg, border } = frame(screen, t, bx, by, boxW, boxH, t.msgTool.run)
+  const zones = []
+
+  const action = titleRow(
+    screen, t, bx, by, boxW, ` queue (${queued.length}) `,
+    mergeMode ? ' ✓ ' : ' ⧉ ', t.msgTool.run,
+  )
   zones.push({
     kind: mergeMode ? 'confirm' : 'merge',
-    x: bx + 1 + strWidth(title) + labelW,
-    y: by,
-    w: strWidth(action),
+    x: action.x, y: action.y, w: action.w,
   })
 
-  // --- rows ----------------------------------------------------------------
   for (let r = 0; r < shown.length; r++) {
-    const item = shown[r]
-    const idx = firstIdx + r
     const row = by + 1 + r
-    const isQueued = item.kind === 'queued'
-    const glyph = isQueued ? '◇' : '▸'
+    const idx = firstIdx + r
     const picked = sel.has(idx)
     screen.text(bx, row, BOX.rounded.v, border, 1)
     screen.text(bx + boxW - 1, row, BOX.rounded.v, border, 1)
     // order number + glyph: no spinners, they look like they are running
     // when they are just waiting
-    const order = `${mergeMode ? (picked ? '☑' : '☐') + ' ' : ''}${idx + 1} ${glyph} `
-    screen.text(bx + 2, row, order, { fg: isQueued ? t.msgTool.run : t.status.accent, bg, bold: true }, strWidth(order))
-    const tag = (isQueued ? 'queued' : 'guide') + ' · '
-    screen.text(bx + 2 + strWidth(order), row, tag, { fg: t.msgTool.meta, bg }, strWidth(tag))
-    const tx = bx + 2 + strWidth(order) + strWidth(tag)
+    const order = `${mergeMode ? (picked ? '☑' : '☐') + ' ' : ''}${idx + 1} ◇ `
+    screen.text(bx + 2, row, order, { fg: t.msgTool.run, bg, bold: true }, strWidth(order))
+    const tx = bx + 2 + strWidth(order)
     const tw = Math.max(0, boxW - (tx - bx) - 2)
-    screen.text(tx, row, truncate(item.text, tw), { fg: t.msgTool.args, bg }, tw)
-    zones.push({ kind: 'send', index: idx, x: bx + 1, y: row, w: boxW - 2 })
+    screen.text(tx, row, truncate(shown[r].text, tw), { fg: t.msgTool.args, bg }, tw)
+    zones.push({ kind: 'send-queued', index: idx, x: bx + 1, y: row, w: boxW - 2 })
   }
 
-  // --- hint (it goes over the bottom line of the box) ---------------------
-  const hintY = by + boxH - 1
-  screen.text(bx, hintY, BOX.rounded.bl + BOX.rounded.h.repeat(boxW - 2) + BOX.rounded.br, border, boxW)
-  if (mergeMode) {
-    screen.text(bx + 1, hintY, '✗', { fg: t.msgTool.err, bg, bold: true }, 1)
-    zones.push({ kind: 'cancel', x: bx + 1, y: hintY, w: 1 })
-  }
   const hint = mergeMode ? ' merge selected · esc cancel ' : ' click = send now · ⧉ merge '
-  screen.text(bx + 2, hintY, hint, { fg: t.msgTool.meta, bg, dim: true }, Math.max(0, boxW - 3))
+  const cancel = hintRow(screen, t, bx, by + boxH - 1, boxW, hint, mergeMode, t.msgTool.run)
+  if (cancel) zones.push(cancel)
 
   return zones
+}
+
+/** Height the queued window will take (so the toasts can stack under it) */
+export function queuedWindowHeight(queued) {
+  if (!queued || !queued.length) return 0
+  return windowH(Math.min(queued.length, MAX_PENDING))
+}
+
+/**
+ * Draws both pending windows of the active chat. When there are guides AND
+ * queued messages, each window gets half the width so they never overlap.
+ * @returns {Array<{kind:string, index?:number, x, y, w}>} clickable zones
+ */
+export function renderPendingWindows(screen, t, rect, guides, queued, opts = {}) {
+  const both = guides.length && queued.length
+  const maxW = both ? Math.floor((rect.w - 4) / 2) : rect.w - 2
+  return [
+    ...renderGuides(screen, t, rect, guides, maxW),
+    ...renderQueued(screen, t, rect, queued, opts, maxW),
+  ]
 }

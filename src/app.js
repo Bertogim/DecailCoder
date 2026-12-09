@@ -6,7 +6,7 @@ import { Screen } from './core/screen.js'
 import { parseKeys } from './core/keys.js'
 import { computeLayout, MIN_HEIGHT, MIN_WIDTH } from './ui/layout.js'
 import { renderTabbar, renderSeparator } from './ui/tabbar.js'
-import { renderMessages, renderPending, moveSelection, normalizeSelection, selectedText } from './ui/messages.js'
+import { renderMessages, renderPendingWindows, queuedWindowHeight, moveSelection, normalizeSelection, selectedText } from './ui/messages.js'
 import { renderInput, renderPopup, movePopup } from './ui/inputbox.js'
 import { renderStatus, renderFooter } from './ui/status.js'
 import { renderOverlay, moveOverlay } from './ui/overlays.js'
@@ -277,26 +277,28 @@ export class App {
       this.popupZones = []
     }
 
-    // pending messages of the active chat: drawn at the bottom, without mixing
-    // into the history (other chats wait for their turn in silence)
-    const pendingItems = this.pending.filter((p) => p.chatId === chat?.id)
-    if (pendingItems.length) {
-      this.pendingZones = renderPending(s, t, layout.messages, pendingItems, {
+    // pending messages of the active chat: two notification windows at the top
+    // (guides top left, queue top right), without mixing into the history
+    const pendItems = this.pending.filter((p) => p.chatId === chat?.id)
+    const pendGuides = pendItems.filter((p) => p.kind === 'hint')
+    const pendQueued = pendItems.filter((p) => p.kind === 'queued')
+    if (pendItems.length) {
+      this.pendingZones = renderPendingWindows(s, t, layout.messages, pendGuides, pendQueued, {
         mergeMode: this.mergeMode,
         mergeSel: this.mergeSel,
-        spinnerFrame: this.frame,
       })
     } else {
       this.pendingZones = []
-      if (this.mergeMode) {
-        this.mergeMode = false
-        this.mergeSel.clear()
-      }
+    }
+    if (this.mergeMode && !pendQueued.length) {
+      // only queued messages are merged: with none left, the mode closes
+      this.mergeMode = false
+      this.mergeSel.clear()
     }
 
-    // notices: all at the top, stacked
+    // notices: all at the top, stacked; under the queue window when there is one
     if (this.toasts.length) {
-      renderToasts(s, t, layout.messages, this.toasts)
+      renderToasts(s, t, layout.messages, this.toasts, queuedWindowHeight(pendQueued))
     }
 
     if (this.store.overlay) {
@@ -1302,7 +1304,7 @@ export class App {
     if (!chat) return
     if (chat.busy) {
       this.pending.push({ text, kind: 'queued', chatId: chat.id, at: Date.now() })
-      this.setStatus(`${this.pending.length} pending`, 'warn')
+      this.setStatus(this.pendingStatus(), 'warn')
     } else {
       // free: it goes out now (the prompt history already has it)
       this.sendNow(text, chat, false)
@@ -1346,7 +1348,7 @@ export class App {
       // the AI is busy: guide message, it goes out with a tool result or
       // when it ends (whichever comes first)
       this.pending.push({ text, kind: 'hint', chatId: chat.id, at: Date.now() })
-      this.setStatus(`${this.pending.length} pending`, 'warn')
+      this.setStatus(this.pendingStatus(), 'warn')
       this.scheduleRender()
       return
     }
@@ -1442,13 +1444,24 @@ export class App {
 
   // ------------------------------------------------------------------ pending
 
-  /** Pending messages of the active chat (what the panel draws) */
+  /** Pending messages of the active chat (what the windows draw) */
   pendingItems() {
     const chat = this.store.active
     return this.pending.filter((p) => p.chatId === chat?.id)
   }
 
-  /** Click over the pending panel */
+  /** Text for the status line: how many guides and queued are waiting */
+  pendingStatus() {
+    const items = this.pendingItems()
+    const guides = items.filter((p) => p.kind === 'hint').length
+    const queued = items.filter((p) => p.kind === 'queued').length
+    const parts = []
+    if (guides) parts.push(`${guides} guide${guides === 1 ? '' : 's'}`)
+    if (queued) parts.push(`${queued} queued`)
+    return parts.join(' · ') || 'nothing pending'
+  }
+
+  /** Click over one of the pending windows */
   onPendingClick(zone) {
     if (zone.kind === 'merge') {
       this.mergeMode = true
@@ -1466,11 +1479,13 @@ export class App {
       this.mergeConfirm()
       return
     }
-    const items = this.pendingItems()
+    // each window numbers its own rows: guides on the left, queue on the right
+    const isGuide = zone.kind === 'send-guide'
+    const items = this.pendingItems().filter((p) => (isGuide ? p.kind === 'hint' : p.kind === 'queued'))
     const item = items[zone.index]
     if (!item) return
-    if (this.mergeMode) {
-      // merge mode: they are marked and joined
+    if (this.mergeMode && !isGuide) {
+      // merge mode (queued window only): they are marked and joined
       if (this.mergeSel.has(zone.index)) this.mergeSel.delete(zone.index)
       else this.mergeSel.add(zone.index)
       this.scheduleRender()
@@ -1479,14 +1494,14 @@ export class App {
     this.sendNowItem(item)
   }
 
-  /** Joins the marked pending ones into a single message */
+  /** Joins the marked queued messages into a single one (guides are never merged) */
   mergeConfirm() {
-    const items = this.pendingItems()
+    const items = this.pendingItems().filter((p) => p.kind === 'queued')
     const chosen = items.filter((_, i) => this.mergeSel.has(i))
     if (chosen.length >= 2) {
       const merged = {
         text: chosen.map((e) => e.text).join('\n'),
-        kind: chosen[0].kind,
+        kind: 'queued',
         chatId: chosen[0].chatId,
         at: Date.now(),
       }

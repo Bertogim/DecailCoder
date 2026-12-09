@@ -129,33 +129,33 @@ Each one says which workspace it belongs to and how many messages it has.
 - `x` closes the chat (it never leaves the app without one)
 - the last element creates a new chat
 
-### Pending messages: guide (`⏎`) and queue (`CTRL+⏎`)
+### Pending messages: guides (`⏎`) and queue (`CTRL+⏎`)
 
-While the AI is replying, what you type stays **at the bottom of the history**
-in a pending panel, without mixing into what was already sent. There are two
-kinds, told apart by the glyph and the label:
+While the AI is replying, what you type stays **above the history**, in two
+notification windows, without mixing into what was already sent: **guides at the
+top left** and **queue at the top right**. They are told apart by the glyph:
 
 ```
- ╭ pending (3) ────────────── ⧉ ╮
- │ 1 ▸ guide  · fix the cursor   │   ⏎ with the AI busy
- │ 2 ◇ queued · and the scroll   │   ^⏎
- │ 3 ◇ queued · and the diff     │
- ╰ click = send now · ⧉ merge ───╯
+ ╭ guides (2) ──────────╮                              ╭ queue (2) ──────────── ⧉ ╮
+ │ 1 ▸ fix the cursor    │                              │ 1 ◇ and the scroll       │
+ │ 2 ▸ and the diff      │                              │ 2 ◇ clean it up          │
+ ╰─ click = send now ────╯                              ╰─ click = send now · ⧉ mer╯
 ```
 
 - **guide** (`▸`, with `⏎`): it goes out as soon as the AI lands a tool result,
-  or when it ends, whichever comes first. When there are several, they all go
-  out **at once**.
-- **queued** (`◇`, with `^⏎`): it waits for the AI to finish **everything** of
-  the turn —never on a cancellation (`esc` releases nothing)— and then it is
-  sent **one by one**.
+  or when it ends the turn, whichever comes first. When there are several, they
+  all go out **at once**. Guides are **never merged**.
+- **queued** (`◇`, with `^⏎`): it waits for the AI to finish **everything** —
+  never on a cancellation (`esc` releases nothing, only a real completion
+  does)— and then it is sent **one by one**.
 
-Panel actions (all clickable):
+Actions (all clickable):
 
-- **click on a row** = `send now`: it leaves the panel and is sent right away.
-- **⧉** turns on merge mode: you mark several rows (ordered as in the queue) and
-  with **✓** they are joined into a single message (it will be sent as one);
-  **✗** or `esc` cancel the selection.
+- **click on a row** (either window) = `send now`: it leaves the window and is
+  sent right away.
+- **⧉** (queue window only) turns on merge mode: you mark several queued rows
+  and with **✓** they are joined into a single message (it will be sent as
+  one); **✗** or `esc` cancel the selection.
 
 ### My messages: revert · fork · copy
 

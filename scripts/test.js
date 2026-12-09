@@ -991,9 +991,13 @@ await okAsync('^⏎ queues and is sent when the AI ends (one by one)', async () 
   assert.equal(app.store.active.messages.length, before, 'they must not be in the history yet')
   app.render()
   const frame = app.screen.toPlain().join('\n')
-  assert.ok(frame.includes('pending (2)'), 'the pending panel must be drawn')
-  assert.ok(frame.includes('queued'), 'with the queued label')
+  assert.ok(frame.includes('queue (2)'), 'the queue window must be drawn')
   assert.ok(frame.includes('fix the cursor'), 'with the text')
+  // la ventana de cola va ARRIBA A LA DERECHA del área de mensajes
+  const v = app.msgView
+  const fila = app.screen.toPlain()[v.y + 1]
+  assert.ok(fila.includes('queue (2)'), `the window goes at the top right: ${JSON.stringify(fila.slice(-30))}`)
+  assert.ok(!fila.includes('guides'), 'and the guides window is not there')
   // at the end, both are sent (one after the other)
   assert.ok(await waitFor(() => app.pending.length === 0, 12000), 'the queue should empty')
   const texts = app.store.active.messages.filter((m) => m.role === 'user').map((m) => m.parts[0].text)
@@ -1047,7 +1051,7 @@ await okAsync('a click on a pending one = send now', async () => {
   await type(app, 'send it now')
   await type(app, '\x1b[13;5u')
   app.render()
-  const zone = app.pendingZones.find((z) => z.kind === 'send')
+  const zone = app.pendingZones.find((z) => z.kind === 'send-queued')
   assert.ok(zone, 'there must be a clickable zone on the row')
   await type(app, `\x1b[<0;${zone.x + 2};${zone.y + 1}M`)
   assert.equal(app.pending.length, 0, 'it leaves the panel')
@@ -1068,10 +1072,10 @@ await okAsync('merging pending ones: ⧉ selects them and ✓ joins them into on
   await type(app, '\x1b[13;5u')
   app.render()
   const symbol = app.pendingZones.find((z) => z.kind === 'merge')
-  assert.ok(symbol, 'the panel must have the merge symbol')
+  assert.ok(symbol, 'the queue window must have the merge symbol')
   await type(app, `\x1b[<0;${symbol.x + 1};${symbol.y + 1}M`) // click on ⧉
   assert.equal(app.mergeMode, true, 'select mode turns on')
-  const rows = app.pendingZones.filter((z) => z.kind === 'send')
+  const rows = app.pendingZones.filter((z) => z.kind === 'send-queued')
   for (const f of rows) await type(app, `\x1b[<0;${f.x + 2};${f.y + 1}M`)
   assert.equal(app.mergeSel.size, 2, 'both stay marked')
   app.render()
@@ -1081,6 +1085,43 @@ await okAsync('merging pending ones: ⧉ selects them and ✓ joins them into on
   assert.equal(app.pending[0].text, 'part one\npart two')
   assert.equal(app.mergeMode, false, 'it leaves the mode')
   assert.ok(app.toast && /merged 2 messages/.test(app.toast.text), `notice: ${app.toast?.text}`)
+  app.destroy()
+})
+
+await okAsync('guides at the top LEFT, queue at the top RIGHT', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'there is a bug in the cursor\r') // script with a tool
+  await waitFor(() => app.store.active.busy, 2000)
+  await type(app, 'guide at the top')
+  await type(app, '\r')
+  await type(app, 'queued at the top')
+  await type(app, '\x1b[13;5u')
+  app.render()
+  const v = app.msgView
+  const fila = app.screen.toPlain()[v.y + 1]
+  assert.ok(fila.slice(0, 30).includes('guides (1)'), `guides go at the top left: ${JSON.stringify(fila.slice(0, 30))}`)
+  assert.ok(fila.slice(-34).includes('queue (1)'), `queue goes at the top right: ${JSON.stringify(fila.slice(-34))}`)
+  app.destroy()
+})
+
+await okAsync('guides are never merged: only the queue window has the merge', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'there is a bug in the cursor\r')
+  await waitFor(() => app.store.active.busy, 2000)
+  await type(app, 'guide one')
+  await type(app, '\r')
+  await type(app, 'guide two')
+  await type(app, '\r')
+  app.render()
+  assert.equal(app.pendingZones.find((z) => z.kind === 'merge'), undefined, 'with only guides there is nothing to merge')
+  // a click on a guide row still sends it now
+  const row = app.pendingZones.find((z) => z.kind === 'send-guide')
+  assert.ok(row, 'the guides window must have clickable rows')
+  await type(app, `\x1b[<0;${row.x + 2};${row.y + 1}M`)
+  assert.equal(app.pending.length, 1, 'the clicked guide goes out')
+  assert.equal(app.pending[0].kind, 'hint', 'the other one stays a guide')
   app.destroy()
 })
 

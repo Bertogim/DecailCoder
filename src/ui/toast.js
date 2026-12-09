@@ -35,12 +35,14 @@ function one(screen, t, rect, toast, by) {
  * Draws the stack of notices, oldest (top) to newest (bottom).
  * @param {Array<{text:string, kind:'ok'|'err'|'warn'}>} toasts
  */
-export function renderToasts(screen, t, rect, toasts) {
+export function renderToasts(screen, t, rect, toasts, top = 0) {
   if (!toasts || !toasts.length) return
-  const max = Math.max(1, rect.h - 2)
+  // `top` = rows to skip, so they stack under another top window
+  const skip = Math.max(0, top)
+  const max = Math.max(1, rect.h - 2 - skip)
   const shown = toasts.slice(-max)
   for (let i = 0; i < shown.length; i++) {
-    one(screen, t, rect, shown[i], rect.y + 1 + i)
+    one(screen, t, rect, shown[i], rect.y + 1 + skip + i)
   }
 }
 
