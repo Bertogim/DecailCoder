@@ -56,14 +56,15 @@ export function renderFooter(screen, t, rect, state = {}) {
 
   let col = x + 1
 
-  // --- model chip (primary button) ---------------------------------------
+  // --- chips: the color goes in the TEXT, the background stays untouched --
+  // (the bar background is left as it is: no fill behind the chips)
   col += chip(
     screen,
     col,
     y,
     model,
     t,
-    { fg: t.buttonPrimary.fg, bg: t.buttonPrimary.bg },
+    { fg: t.buttonPrimary.bg, bg: t.footer.bg },
   )
 
   // --- mode chip (colored toggle) ----------------------------------------
@@ -74,7 +75,7 @@ export function renderFooter(screen, t, rect, state = {}) {
     y,
     `${t.glyphs.arrow} ${mode}`,
     t,
-    { fg: t.buttonToggle.onFg, bg: modeColor },
+    { fg: modeColor, bg: t.footer.bg },
   )
 
   // --- environment data, well spaced --------------------------------------
