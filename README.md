@@ -197,6 +197,9 @@ brighter. With a **click** (no dragging) a menu with three actions opens:
 - **copy** — copies the message to the clipboard (notice at the top, framed)
 
 When instead of clicking you **drag**, text is selected and copied, as always.
+The box is only decoration: a selection that crosses one of your messages is
+copied as **`you:`** followed by its text, never with the borders, the dashes
+or the time.
 
 ### The input box wraps the text
 

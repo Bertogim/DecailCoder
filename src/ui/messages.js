@@ -241,17 +241,26 @@ function renderUserMessage(msg, t, width, glow = 0) {
   const boxBorder =
     glow >= 2 ? lighten(t.msgUser.border, 0.55) : glow === 1 ? lighten(t.msgUser.border, 0.3) : t.msgUser.border
 
+  // Each line also carries what the CLIPBOARD gets: the box is decoration,
+  // so copying a selection that crosses an own message must not bring the
+  // borders along. `copy` = clean text, `copyFrom` = column (of the drawn
+  // line) where that text starts.
   // ╭ + ─ + title + relleno + hora + espacio + ─ + ╯  == inner exactos
   const topFill = Math.max(0, inner - strWidth(title) - strWidth(time) - 5)
   const out = []
-  out.push([
-    S(BOX.rounded.tl + BOX.rounded.h, { fg: boxBorder, bg: boxBg }),
-    S(title, { fg: t.msgUser.title, bg: boxBg, bold: true }),
-    S(BOX.rounded.h.repeat(topFill), { fg: boxBorder, bg: boxBg }),
-    S(time, { fg: t.msgTool.meta, bg: boxBg }),
-    S(' ' + BOX.rounded.h, { fg: boxBorder, bg: boxBg }),
-    S(BOX.rounded.tr, { fg: boxBorder, bg: boxBg }),
-  ])
+  out.push({
+    segs: [
+      S(BOX.rounded.tl + BOX.rounded.h, { fg: boxBorder, bg: boxBg }),
+      S(title, { fg: t.msgUser.title, bg: boxBg, bold: true }),
+      S(BOX.rounded.h.repeat(topFill), { fg: boxBorder, bg: boxBg }),
+      S(time, { fg: t.msgTool.meta, bg: boxBg }),
+      S(' ' + BOX.rounded.h, { fg: boxBorder, bg: boxBg }),
+      S(BOX.rounded.tr, { fg: boxBorder, bg: boxBg }),
+    ],
+    // the title row copies as "you:" and nothing else
+    copy: 'you:',
+    copyFrom: 0,
+  })
   for (const line of lines) {
     const segs = [
       S(BOX.rounded.v, { fg: boxBorder, bg: boxBg }),
@@ -261,12 +270,22 @@ function renderUserMessage(msg, t, width, glow = 0) {
     const used = lineSegWidth(line)
     segs.push(S(' '.repeat(Math.max(0, bodyW - used)) + ' ', { bg: boxBg }))
     segs.push(S(BOX.rounded.v, { fg: boxBorder, bg: boxBg }))
-    out.push(segs)
+    out.push({
+      segs,
+      // the content, without the border nor the padding (it starts after "│ ")
+      copy: line.map(([txt]) => txt).join('').replace(/\s+$/, ''),
+      copyFrom: 2,
+    })
   }
-  out.push([
-    S(BOX.rounded.bl + BOX.rounded.h.repeat(inner - 2) + BOX.rounded.br, { fg: boxBorder, bg: boxBg }),
-  ])
-  out.push([])
+  out.push({
+    segs: [
+      S(BOX.rounded.bl + BOX.rounded.h.repeat(inner - 2) + BOX.rounded.br, { fg: boxBorder, bg: boxBg }),
+    ],
+    // the bottom border copies as an empty line
+    copy: '',
+    copyFrom: 0,
+  })
+  out.push({ segs: [], copy: '', copyFrom: 0 })
   return out
 }
 
@@ -422,7 +441,9 @@ export function buildChatLines(chat, t, width, glow = null) {
       const level = glow && glow.msgId === msg.id ? glow.level : 0
       const inner = Math.max(8, width - 2)
       const startIdx = out.length
-      for (const l of renderUserMessage(msg, t, width - 2, level)) out.push({ segs: l, msgId: msg.id })
+      for (const l of renderUserMessage(msg, t, width - 2, level)) {
+        out.push({ segs: l.segs, copy: l.copy, copyFrom: l.copyFrom, msgId: msg.id })
+      }
       // box area (columns relative to the start of the drawn line)
       for (let i = startIdx; i < out.length; i++) out[i].box = { x0: 0, x1: inner - 1 }
     } else if (msg.role === 'assistant') {
@@ -553,9 +574,12 @@ export function selectedText(lines, sel) {
   for (let i = s.startLine; i <= s.endLine; i++) {
     const line = lines[i]
     if (!line) continue
-    const from = i === s.startLine ? s.startCol : 0
-    const to = i === s.endLine ? Math.min(s.endCol, line.plain.length) : line.plain.length
-    out.push(to > from ? line.plain.slice(from, to) : '')
+    // an own message box copies WITHOUT its box: "you:" and the text
+    const text = line.copy ?? line.plain
+    const base = line.copyFrom || 0
+    const from = i === s.startLine ? Math.max(0, s.startCol - base) : 0
+    const to = i === s.endLine ? Math.min(Math.max(0, s.endCol - base), text.length) : text.length
+    out.push(to > from ? text.slice(from, to) : '')
   }
   return out.join('\n')
 }

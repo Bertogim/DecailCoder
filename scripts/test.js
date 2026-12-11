@@ -444,6 +444,15 @@ await okAsync('esc interrupts the streaming', async () => {
   app.destroy()
 })
 
+/** First visible row with at least `min` characters (to drag over real text) */
+function filaLarga(app, min = 30) {
+  for (let i = app.msgView.start; i < app.msgView.end; i++) {
+    const l = app.msgRender.lines[i]
+    if ((l.copy ?? l.plain).length >= min) return i - app.msgView.start
+  }
+  return null
+}
+
 await okAsync('mouse: click on a tab and wheel', async () => {
   const app = makeApp(100, 20) // low terminal: the history scrolls for sure
   await app.start()
@@ -713,7 +722,7 @@ await okAsync('dragging to select copies and notifies success', async () => {
   // arranca en un chat con historial
   await type(app, '\x1b2')
   const view = (app.render(), app.msgView)
-  const y = view.y + 1
+  const y = view.y + filaLarga(app)
   // pulsa en col 5, arrastra hasta col 40, suelta
   await type(app, `\x1b[<0;${view.x + 6};${y + 1}M`)
   await type(app, `\x1b[<32;${view.x + 41};${y + 1}M`)   // 32 = drag with the left button
@@ -737,7 +746,7 @@ await okAsync('when the clipboard fails it reports it (no fake success)', async 
   await app.start()
   await type(app, '\x1b2')
   const view = (app.render(), app.msgView)
-  const y = view.y + 1
+  const y = view.y + filaLarga(app)
   app.copier = () => ({ ok: false, reason: 'sin xclip/xsel/wl-copy' })
   await type(app, `\x1b[<0;${view.x + 6};${y + 1}M`)
   await type(app, `\x1b[<32;${view.x + 41};${y + 1}M`)
@@ -754,9 +763,10 @@ await okAsync('the copied text matches what is on screen', async () => {
   let copied = null
   app.copier = (t) => ((copied = t), { ok: true, via: 'test' })
   const view = (app.render(), app.msgView)
-  await type(app, `\x1b[<0;${view.x + 5};${view.y + 2}M`)
-  await type(app, `\x1b[<32;${view.x + 41};${view.y + 2}M`)
-  await type(app, `\x1b[<0;${view.x + 41};${view.y + 2}m`)
+  const fila = view.y + filaLarga(app)
+  await type(app, `\x1b[<0;${view.x + 5};${fila + 1}M`)
+  await type(app, `\x1b[<32;${view.x + 41};${fila + 1}M`)
+  await type(app, `\x1b[<0;${view.x + 41};${fila + 1}m`)
   assert.ok(copied !== null, 'it should copy something')
   app.destroy()
 })
@@ -1982,6 +1992,35 @@ await okAsync('holding a tab down glows it brighter than hovering it', async () 
   assert.equal(app.heldBtn, null)
   app.render()
   assert.equal(key(), keyHover, 'on release only the hover remains')
+  app.destroy()
+})
+
+await okAsync('copying across an own message brings "you:" and the text, never the box', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '\x1b2') // chat con mensajes propios
+  await waitFor(() => app.store.active.messages.length >= 3, 3000)
+  // the history at the top: that way the first box is fully visible
+  app.store.active.scroll = app.msgRender.maxScroll
+  app.render()
+  let copied = null
+  app.copier = (t) => ((copied = t), { ok: true, via: 'test' })
+  // drag from the title row of the box to its last row
+  const [msgId, box] = [...app.msgRender.boxes.entries()][0]
+  assert.ok(box, 'the own message must have a box')
+  const y0 = app.msgView.y + box.start - app.msgView.start
+  const y1 = app.msgView.y + box.end - app.msgView.start
+  // from the very beginning of the title row (its clean text is the whole row)
+  await type(app, `\x1b[<0;${app.msgView.x + 1};${y0 + 1}M`)
+  await type(app, `\x1b[<32;${app.msgView.x + 40};${y1 + 1}M`)
+  await type(app, `\x1b[<0;${app.msgView.x + 40};${y1 + 1}m`)
+  assert.ok(copied, 'it must have copied something')
+  assert.ok(copied.startsWith('you:'), `the box copies as "you:": ${JSON.stringify(copied)}`)
+  assert.ok(!copied.includes('╭') && !copied.includes('╰'), `no corners: ${JSON.stringify(copied)}`)
+  assert.ok(!copied.includes('│'), `no sides: ${JSON.stringify(copied)}`)
+  assert.ok(!/─{3,}/.test(copied), `no dashed lines: ${JSON.stringify(copied)}`)
+  assert.match(copied, /review the tab bar renderer/, `with the text: ${JSON.stringify(copied)}`)
+  assert.ok(app.toast && /copied/.test(app.toast.text), `notice: ${app.toast?.text}`)
   app.destroy()
 })
 
