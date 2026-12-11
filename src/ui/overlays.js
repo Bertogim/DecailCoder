@@ -1,9 +1,14 @@
 // ---------------------------------------------------------------------------
 // overlays.js — floating dialogs: theme picker, help, commands, providers...
 // Includes scroll when the list does not fit on screen.
+//
+// Nothing here is cut mid-sentence: the footer hint WRAPS to a second row and
+// the description of a row continues on the rows below it, so the box grows
+// instead of hiding what it has to say. The only thing that still gets an
+// ellipsis is the title of a row, which is a single line by nature.
 // ---------------------------------------------------------------------------
 
-import { truncate, strWidth, padRight } from '../core/text.js'
+import { truncate, strWidth, wrapKeep } from '../core/text.js'
 import { BOX, darken } from '../core/ansi.js'
 
 /** Default dim of everything behind a dialog (a theme can lower it) */
@@ -31,11 +36,33 @@ function scrim(screen, t) {
   }
 }
 
+/** Footer hint of a dialog (what the keys do in it) */
+function hintOf(overlay) {
+  if (overlay.type === 'cd' && overlay.purpose === 'ws') return ' ↑↓ move   ⏎ enter   ⇥ choose   esc close '
+  if (overlay.type === 'cd') return ' ↑↓ move   type the path   ⏎ enter   esc close '
+  if (overlay.type === 'sessions') return ' ↑↓ move   ⏎ open   x close   esc exit '
+  if (overlay.type === 'workspaces') return ' ↑↓ move   ⏎ switch   r rename   c color   p path   x close   esc exit '
+  if (overlay.type === 'msg-actions') return ' ↑↓ move   ⏎ apply   esc cancel '
+  if (overlay.type === 'connect') return ' ↑↓ move   ⏎ connect   d disconnect   esc close '
+  return ' ↑↓ move   ⏎ select   esc close '
+}
+
+/** Wraps a text into at most `max` rows of `w` columns (the rest, with …) */
+function wrapTo(text, w, max = 2) {
+  const lines = wrapKeep(String(text || ''), Math.max(4, w))
+  if (lines.length <= max) return lines.length ? lines : ['']
+  const out = lines.slice(0, max)
+  out[max - 1] += '…'
+  return out
+}
+
 /**
  * Draws a centered overlay with an option list and scroll.
  * The overlay may carry `scrollTop` (topmost visible row); otherwise it is
  * computed to keep `index` in view.
- * @returns {Array<{index, x, y, w}>} clickable zone per row
+ * A row is 1 + the rows its description needs: the text wraps instead of
+ * getting cut, and its clickable zone covers all of them (`h`).
+ * @returns {Array<{index, x, y, w, h}>} clickable zone per item
  */
 export function renderOverlay(screen, t, overlay, width, height) {
   if (!overlay) return []
@@ -48,19 +75,73 @@ export function renderOverlay(screen, t, overlay, width, height) {
   const all = overlay.items || []
 
   const boxW = Math.min(width - 4, Math.max(44, overlay.minWidth || 46))
-  const maxRows = Math.max(3, height - 10)         // rows available for items
-  const rows = Math.min(all.length, maxRows)
   // the folder browser has an editable path line above the list
   const lineaRuta = overlay.type === 'cd' && !!overlay.input
-  const boxH = rows + 4 + (lineaRuta ? 1 : 0)
-  const bx = Math.max(0, Math.floor((width - boxW) / 2))
-  const by = Math.max(1, Math.floor((height - boxH) / 2))
 
-  const p = t.palette
-  const border = { fg: p.border, bg: p.bg }
+  // --- rows available: the box grows when the hint takes a second one --------
+  const hintLines = wrapTo(hintOf(overlay), boxW - 6)
+  const maxRows = Math.max(3, height - 10)         // rows available for items
+  const avail = Math.max(1, maxRows - (hintLines.length - 1))
+
+  // --- measure every row: 1 + the rows its description needs -----------------
+  // the description starts after the LONGEST label of the list (never past its
+  // share of the box): short labels do not waste the room of the text
+  const labelShare = Math.floor(boxW * 0.42)
+  const labelW = Math.min(
+    labelShare,
+    all.reduce((m, it) => Math.max(m, strWidth(it.label || '')), 0),
+  )
+  const dx = 6 + labelW + 2 // (from bx) where the description starts
+  const rightEdge = boxW - 3
+  const filas = all.map((it) => {
+    const etiquetaW = Math.min(strWidth(it.label || ''), labelShare)
+    const dw = (it.shortcut ? rightEdge - strWidth(it.shortcut) : rightEdge) - dx - 2
+    const descLines = it.desc && dw > 4 ? wrapKeep(it.desc, dw) : []
+    return { it, labelW: etiquetaW, descLines, h: Math.max(1, descLines.length) }
+  })
+
+  const bx = Math.max(0, Math.floor((width - boxW) / 2))
+  const filaIni = by0 => by0 + (lineaRuta ? 2 : 1)
+
+  // --- the window: whole rows, from `top`, until the rows run out ------------
+  // `overlay.fit` = rows that fit, as measured the last time: the window moves
+  // just enough to show the marked row, as the arrows do
+  const sel = Math.min(Math.max(0, overlay.index || 0), Math.max(0, all.length - 1))
+  const fitAntes = Math.max(1, overlay.fit || avail)
+  let top = Math.max(0, overlay.scrollTop || 0)
+  if (sel < top) top = sel
+  if (sel > top + fitAntes - 1) top = sel - fitAntes + 1
+  const ventana = (ini) => {
+    const out = []
+    let used = 0
+    for (let i = ini; i < filas.length && used < avail; i++) {
+      const h = filas[i].h
+      // a row never shows half of itself: it enters whole or it waits
+      if (used + h > avail && out.length) break
+      out.push(i)
+      used += h
+    }
+    return { vis: out, used }
+  }
+  let { vis, used } = ventana(top)
+  // the marked row is always in the window, whatever the estimate said
+  if (vis.length && !vis.includes(sel)) {
+    top = sel
+    ;({ vis, used } = ventana(top))
+  }
+  // how many rows fit here: the wheel uses it to know where the list ends
+  overlay.fit = vis.length
+
+  // 1 title + the rows + the hint + 1 of air + 1 bottom (+ the path line)
+  const boxH = used + hintLines.length + 3 + (lineaRuta ? 1 : 0)
+  const by = Math.max(1, Math.floor((height - boxH) / 2))
+  overlay.scrollTop = top
   // the rectangle it ends up occupying (the wheel uses it to know whether it
   // is over the dialog or over the dimmed background behind it)
   overlay.rect = { x: bx, y: by, w: boxW, h: boxH }
+
+  const p = t.palette
+  const border = { fg: p.border, bg: p.bg }
 
   // background (the scrim already separates it from the rest)
   screen.fill(bx, by, boxW, boxH, { bg: p.bg })
@@ -88,15 +169,10 @@ export function renderOverlay(screen, t, overlay, width, height) {
                     ? 'connect a provider'
                     : overlay.title || 'picker'
 
-  // --- visible window (for the title indicators) ---------------------------
-  const top = clampScroll(overlay, all.length, rows)
-  overlay.scrollTop = top
-  const bottom = top + rows
-
   // --- top row: ╭ title ─ path ─ n ▾ ╮ (exact width) -----------------------
   const path_ = overlay.path ? ` ${truncate(overlay.path, Math.floor(boxW * 0.5))} ` : ''
   const label = ` ${title}${path_} `
-  const marks = (top > 0 ? '▴' : '') + (bottom < all.length ? '▾' : '')
+  const marks = (top > 0 ? '▴' : '') + (top + vis.length < all.length ? '▾' : '')
   const count = ` ${all.length}${marks ? ' ' + marks : ''} `
   const fillW = Math.max(0, boxW - 2 - strWidth(label) - strWidth(count))
   screen.text(bx, by, BOX.rounded.tl + label + BOX.rounded.h.repeat(fillW) + count + BOX.rounded.tr, border, boxW)
@@ -104,81 +180,73 @@ export function renderOverlay(screen, t, overlay, width, height) {
   // --- editable path line (only the folder browser) ------------------------
   // it follows navigation (that is how it fills in by itself) and it can also
   // be typed or pasted: ⏎ goes to whatever it says
-  let filaIni = by + 1
   if (lineaRuta) {
     const etiqueta = ' path: '
     const innerR = Math.max(4, boxW - 4 - strWidth(etiqueta))
     const valor = String(overlay.input.value || '')
-    screen.text(bx + 2, by + 1, etiqueta, { fg: p.shortcut, bg: p.bg }, strWidth(etiqueta))
+    screen.text(bx + 2, by + 1, etiqueta, { fg: p.item, bg: p.bg }, strWidth(etiqueta))
     screen.text(
       bx + 2 + strWidth(etiqueta), by + 1, truncate(valor, innerR),
-      { fg: overlay.edit ? p.selected : p.itemDim, bg: p.bg }, innerR,
+      { fg: overlay.edit ? p.selected : p.item, bg: p.bg }, innerR,
     )
     if (overlay.edit) {
       const cx = Math.min(innerR, overlay.input.cx || 0)
-      screen.text(bx + 2 + strWidth(etiqueta) + cx, by + 1, ' ', { fg: t.palette.selectedBg, bg: t.palette.selected, bold: true }, 1)
+      // cursor block: the color of the theme's selection, not the other way
+      screen.text(
+        bx + 2 + strWidth(etiqueta) + cx, by + 1, ' ',
+        { fg: p.selected, bg: p.selectedBg, bold: true }, 1,
+      )
     }
-    filaIni = by + 2
   }
 
-  // --- sides -------------------------------------------------------------
+  // --- sides and bottom ----------------------------------------------------
+  // (the bottom comes last: it depends on the height, which the rows decide)
   for (let row = by + 1; row < by + boxH - 1; row++) {
     screen.text(bx, row, BOX.rounded.v, border, 1)
     screen.text(bx + boxW - 1, row, BOX.rounded.v, border, 1)
   }
-
-  // --- bottom row ---------------------------------------------------------
   screen.text(bx, by + boxH - 1, BOX.rounded.bl + BOX.rounded.h.repeat(boxW - 2) + BOX.rounded.br, border, boxW)
 
-  const rightEdge = bx + boxW - 3
-  for (let r = 0; r < rows; r++) {
-    const i = top + r
-    const it = all[i]
-    const rowY = filaIni + r
+  // --- the rows: the title, and the description wrapping under it ----------
+  const zones = []
+  let rowY = filaIni(by)
+  for (const i of vis) {
+    const { it, labelW, descLines, h } = filas[i]
     const selected = i === overlay.index
-    if (selected) screen.fill(bx + 1, rowY, boxW - 2, 1, { bg: p.selectedBg })
     const rowBg = selected ? p.selectedBg : p.bg
     const fg = selected ? p.selected : p.item
+    // the row paints whole, so the wrapped description keeps the tint
+    if (selected) screen.fill(bx + 1, rowY, boxW - 2, h, { bg: p.selectedBg })
     const marker = selected ? t.glyphs.pointer : ' '
     screen.text(bx + 3, rowY, marker + ' ', { fg: selected ? p.selected : p.itemDim, bg: rowBg }, 2)
     // little square with the item color (a workspace, for instance)
-    const etiquetaX = it.color ? bx + 7 : bx + 5
     if (it.color) screen.text(bx + 5, rowY, '■', { fg: it.color, bg: rowBg, bold: true }, 1)
-    screen.text(etiquetaX, rowY, it.label, { fg, bg: rowBg, bold: selected }, Math.floor(boxW * 0.42))
+    screen.text(bx + (it.color ? 7 : 5), rowY, it.label, { fg, bg: rowBg, bold: selected }, labelW)
     if (it.shortcut) {
-      screen.text(rightEdge - strWidth(it.shortcut), rowY, it.shortcut, { fg: selected ? p.selected : p.shortcut, bg: rowBg })
+      screen.text(bx + rightEdge - strWidth(it.shortcut), rowY, it.shortcut, {
+        fg: selected ? p.selected : p.shortcut,
+        bg: rowBg,
+      })
     }
-    if (it.desc) {
-      const dx = bx + 6 + Math.floor(boxW * 0.42)
-      const dw = (it.shortcut ? rightEdge - strWidth(it.shortcut) : rightEdge) - dx - 2
-      if (dw > 4) screen.text(dx, rowY, truncate(it.desc, dw), { fg: selected ? p.selected : p.itemDim, bg: rowBg })
+    // the description starts on the same row and continues on the ones below
+    for (let l = 0; l < descLines.length; l++) {
+      screen.text(bx + dx, rowY + l, descLines[l], {
+        fg: selected ? p.selected : p.itemDim,
+        bg: selected ? p.selectedBg : p.bg,
+      })
     }
+    zones.push({ index: i, x: bx + 1, y: rowY, w: boxW - 2, h })
+    rowY += h
   }
 
-  // --- footer: key hints ---------------------------------------------------
-  if (boxH > 3) {
-    const hint =
-      overlay.type === 'cd' && overlay.purpose === 'ws'
-        ? ' ↑↓ move   ⏎ enter   ⇥ choose   esc close '
-        : overlay.type === 'cd'
-          ? ' ↑↓ move   type the path   ⏎ enter   esc close '
-        : overlay.type === 'sessions'
-          ? ' ↑↓ move   ⏎ open   x close   esc exit '
-          : overlay.type === 'workspaces'
-            ? ' ↑↓ move   ⏎ switch   r rename   c color   p path   x close   esc exit '
-            : overlay.type === 'msg-actions'
-              ? ' ↑↓ move   ⏎ apply   esc cancel '
-              : overlay.type === 'connect'
-                ? ' ↑↓ move   ⏎ connect   d disconnect   esc close '
-                : ' ↑↓ move   ⏎ select   esc close '
-    screen.text(bx + 3, by + boxH - 2, hint, { fg: p.shortcut, bg: p.bg }, boxW - 6)
+  // --- footer: key hints (wrapped, never cut) --------------------------------
+  for (let l = 0; l < hintLines.length; l++) {
+    screen.text(bx + 3, by + boxH - 2 - (hintLines.length - 1 - l), hintLines[l], {
+      fg: p.shortcut,
+      bg: p.bg,
+    }, boxW - 6)
   }
 
-  // --- clickable zones: the whole row of each item --------------------------
-  const zones = []
-  for (let r = 0; r < rows; r++) {
-    zones.push({ index: top + r, x: bx + 1, y: filaIni + r, w: boxW - 2 })
-  }
   // and the path line: a click on it drops the cursor there to edit it
   if (lineaRuta) zones.push({ ruta: true, x: bx + 1, y: by + 1, w: boxW - 2 })
   return zones
@@ -195,8 +263,11 @@ function renderRename(screen, t, overlay, width, height) {
   const key = overlay.type === 'connect-key'
   const p = t.palette
   const boxW = Math.min(width - 4, Math.max(44, 48))
-  const boxH = 6
   const bx = Math.max(0, Math.floor((width - boxW) / 2))
+
+  // the value line + the hint, which WRAPS: nothing is left unsaid
+  const hintLines = key ? wrapTo(overlay.hint || 'paste the key and press enter', boxW - 4, 3) : []
+  const boxH = 5 + hintLines.length
   const by = Math.max(1, Math.floor((height - boxH) / 2))
   const border = { fg: p.border, bg: p.bg }
   overlay.rect = { x: bx, y: by, w: boxW, h: boxH }
@@ -220,17 +291,15 @@ function renderRename(screen, t, overlay, width, height) {
   const label = key ? ' api key: ' : ' name: '
   const innerW = boxW - 4 - strWidth(label)
   const view = truncate(value, innerW)
-  screen.text(bx + 2, by + 2, label, { fg: p.itemDim, bg: p.bg }, strWidth(label))
+  screen.text(bx + 2, by + 2, label, { fg: p.item, bg: p.bg }, strWidth(label))
   screen.text(bx + 2 + strWidth(label), by + 2, view, { fg: p.item, bg: p.bg }, innerW)
   const cx = Math.min(innerW, input ? input.cx : 0)
-  screen.text(bx + 2 + strWidth(label) + cx, by + 2, ' ', { fg: p.selectedBg, bg: p.selected, bold: true }, 1)
+  // cursor block: the selection color of the theme, with the glyph on top
+  screen.text(bx + 2 + strWidth(label) + cx, by + 2, ' ', { fg: p.selected, bg: p.selectedBg, bold: true }, 1)
 
-  // second line: where the key comes from (the key does not say it in the clear)
-  if (key) {
-    screen.text(
-      bx + 2, by + 3, truncate(overlay.hint || 'paste the key and press enter', boxW - 4),
-      { fg: p.shortcut, bg: p.bg }, boxW - 4,
-    )
+  // what follows: where the key comes from (it never says it in the clear)
+  for (let l = 0; l < hintLines.length; l++) {
+    screen.text(bx + 2, by + 3 + l, hintLines[l], { fg: p.shortcut, bg: p.bg }, boxW - 4)
   }
 
   // hint
@@ -241,18 +310,12 @@ function renderRename(screen, t, overlay, width, height) {
   return []
 }
 
-/** Computes the scroll so that `index` stays visible */
-function clampScroll(overlay, total, rows) {
-  const index = Math.min(Math.max(0, overlay.index || 0), Math.max(0, total - 1))
-  let top = overlay.scrollTop || 0
-  if (index < top) top = index
-  if (index > top + rows - 1) top = index - rows + 1
-  return Math.max(0, Math.min(top, Math.max(0, total - rows)))
-}
-
 /**
  * Rows that fit in the window of a dialog: the SAME count as when drawing it
- * (the wheel needs it to walk the list).
+ * (the wheel needs it to walk the list). It is an estimate: a row whose
+ * description wraps is worth more than one line. The drawing keeps the REAL
+ * count in `overlay.fit`, which is what the wheel uses to know where the list
+ * ends (the last window is always a full one, so the box does not shrink).
  */
 export function overlayVisibleRows(overlay, height) {
   const all = overlay.items || []
@@ -270,15 +333,17 @@ export function overlayVisibleRows(overlay, height) {
 export function scrollOverlay(overlay, dir, height) {
   if (!overlay || !(overlay.items || []).length) return false
   const all = overlay.items
-  const rows = overlayVisibleRows(overlay, height)
-  const last = Math.max(0, all.length - rows)
+  // where the list ends: with the last window full (what the drawing measured)
+  const fit = Math.max(1, overlay.fit || overlayVisibleRows(overlay, height))
+  const last = Math.max(0, all.length - fit)
   const top = Math.max(0, Math.min(overlay.scrollTop || 0, last))
   const next = Math.max(0, Math.min(top + dir, last))
   if (next === top) return false // there is no more list in that direction
   overlay.scrollTop = next
+  // the marker sticks to the edge it would lose: a list never loses it
   const index = Math.min(Math.max(0, overlay.index || 0), all.length - 1)
   if (index < next) overlay.index = next
-  else if (index > next + rows - 1) overlay.index = next + rows - 1
+  else if (index > next + fit - 1) overlay.index = next + fit - 1
   return true
 }
 

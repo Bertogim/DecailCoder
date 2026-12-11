@@ -9,7 +9,7 @@ import { tmpdir } from 'node:os'
 import { readFileSync, rmSync } from 'node:fs'
 import { App } from '../src/app.js'
 import { parseKeys } from '../src/core/keys.js'
-import { strWidth, truncate, wrapWords } from '../src/core/text.js'
+import { strWidth, truncate, wrapWords, wrapKeep } from '../src/core/text.js'
 import { TextBuffer } from '../src/ui/editor.js'
 import { computeLayout } from '../src/ui/layout.js'
 import { planTabs } from '../src/ui/tabbar.js'
@@ -17,6 +17,7 @@ import { WORKSPACE_COLORS } from '../src/state/store.js'
 import { themeNames } from '../themes/index.js'
 import { helpItems } from '../src/commands.js'
 import { apiKeyOf, forgetApiKey, setFetchImpl } from '../src/ai/providers.js'
+import { styleToSgr } from '../src/core/ansi.js'
 
 let passed = 0
 let failed = 0
@@ -111,6 +112,13 @@ ok('wrapWords does not split words when they fit', () => {
   assert.deepEqual(wrapWords('hola mundo', 20), ['hola mundo'])
   assert.deepEqual(wrapWords('hola mundo', 6), ['hola', 'mundo'])
   assert.deepEqual(wrapWords('hola mundo', 4), ['hola', 'mund', 'o'])
+})
+ok('wrapKeep keeps the spaces of the original', () => {
+  // the hints of the dialogs breathe with their double spaces
+  assert.deepEqual(wrapKeep(' ↑↓ move   ⏎ select ', 40), ['↑↓ move   ⏎ select'])
+  assert.deepEqual(wrapKeep('uno   dos tres', 11), ['uno   dos', 'tres'])
+  assert.deepEqual(wrapKeep('uno   dos tres', 7), ['uno', 'dos', 'tres'])
+  assert.deepEqual(wrapKeep('', 10), [''])
 })
 ok('layout fits on small screens', () => {
   const l = computeLayout(40, 12, 1)
@@ -957,7 +965,13 @@ await okAsync('clicking a command with a <placeholder> leaves it written, not ru
   await app.start()
   await type(app, '/')
   app.render()
-  const zone = app.popupZones.find((z) => app.popup.items[z.index].label === '/workspace <name>')
+  // the rows wrap now, so a command may be below the window: walk to it
+  let zone = app.popupZones.find((z) => app.popup.items[z.index].label === '/workspace <name>')
+  for (let i = 0; i < 20 && !zone; i++) {
+    await type(app, '\x1b[B')
+    app.render()
+    zone = app.popupZones.find((z) => app.popup.items[z.index].label === '/workspace <name>')
+  }
   assert.ok(zone, 'there must be a zone for /workspace <name>')
   await type(app, `\x1b[<0;${zone.x + 2};${zone.y + 1}M`)
   assert.equal(app.store.overlay, null, 'it does NOT run: the argument is missing')
@@ -1077,7 +1091,13 @@ await okAsync('the wheel over the box of a dialog scrolls it, it never closes', 
   // ni siquiera al final: se queda ahí, no cierra ni deja pasar el chat
   for (let i = 0; i < n + 4; i++) await type(app, dentro)
   assert.equal(app.store.overlay?.type, 'help', 'al final también se queda')
-  assert.equal(app.store.overlay.scrollTop, n - app.overlayZones.length, 'and it stops there')
+  // it stops with the LAST row in the window (rows wrap: they are worth more
+  // than one line, so it stops before showing them all)
+  assert.ok(app.store.overlay.scrollTop > 0, 'it scrolled')
+  assert.ok(
+    app.overlayZones.some((z) => z.index === n - 1),
+    'the last row is in the window',
+  )
   assert.equal(app.store.active.scroll, 0, 'the chat behind does not scroll')
   app.destroy()
 })
@@ -1976,6 +1996,74 @@ await okAsync('ctrl+d opens the model picker, with preview', async () => {
   await type(app2, '\x1b')
   assert.equal(`${app2.store.provider}/${app2.store.model}`, original, 'esc must restore')
   app2.destroy()
+  app.destroy()
+})
+
+// ---------------------------------------------------------------------------
+// los diálogos envuelven su texto y los estilos no heredan nada
+// ---------------------------------------------------------------------------
+
+ok('a style always starts from a clean slate (the bold does not leak)', () => {
+  // SGR is additive: a chunk that only sets its color would keep the bold of
+  // the chunk before it on the same row (a notice left everything behind bold)
+  const bold = styleToSgr({ fg: '#7ee0b8', bg: '#0f131c', bold: true }, false)
+  const plain = styleToSgr({ fg: '#c8d0e0' }, false)
+  assert.match(bold, /^\x1b\[0;/, 'even the bold one resets first')
+  assert.match(bold, /;1m$/, 'and then turns the bold on')
+  assert.match(plain, /^\x1b\[0;/, 'a plain style never inherits the bold')
+  assert.ok(!/;1m$/.test(plain), 'nor does it turn it on')
+})
+
+await okAsync('the hint of the api key prompt is never cut (it wraps)', async () => {
+  const app = makeApp(90)
+  await app.start()
+  app.openConnect()
+  app.connectPick(app.store.overlay.items[0])
+  app.render()
+  const filas = app.screen.toPlain().join('\n')
+  // before, it was one truncated row: "get a key at build.nvidia.com — it is…"
+  assert.ok(filas.includes('get a key at build.nvidia.com'), `the beginning: ${JSON.stringify(filas)}`)
+  assert.ok(filas.includes('~/.decail/keys.json'), `and the end, wrapped: ${JSON.stringify(filas)}`)
+  app.destroy()
+})
+
+await okAsync('the descriptions of the rows wrap instead of being cut', async () => {
+  const app = makeApp(100)
+  await app.start()
+  await type(app, '/help\r')
+  app.render()
+  const filas = app.screen.toPlain().join('\n')
+  // "send the message (or complete the command you are typing)" used to end
+  // in "…": now the rest of it is on the row below
+  assert.ok(filas.includes('command you are typing)'), `the description continues: ${JSON.stringify(filas)}`)
+  // y una fila puede ocupar más de una línea: su zona las cubre todas
+  const altas = app.overlayZones.filter((z) => (z.h || 1) > 1)
+  assert.ok(altas.length > 0, 'there are rows with a wrapped description')
+  app.destroy()
+})
+
+await okAsync('the prompt paints in the colors of the theme (cursor included)', async () => {
+  const app = makeApp(90)
+  await app.start()
+  app.openConnect()
+  app.connectPick(app.store.overlay.items[0])
+  const ov = app.store.overlay
+  ov.input.value = 'nvapi'
+  ov.input.end()
+  app.render()
+  const p = app.store.theme.palette
+  const fila = ov.rect.y + 2
+  const etiqueta = app.screen.cells[fila][ov.rect.x + 3].key
+  const valor = app.screen.cells[fila][ov.rect.x + 14].key
+  const cursor = app.screen.cells[fila][ov.rect.x + 17].key
+  // "api key" in white (item), not grey (itemDim)
+  assert.equal(etiqueta.split('|')[0], p.item, `the label in ${p.item}: ${etiqueta}`)
+  // what you type, in the color of the items over the dialog background
+  assert.equal(valor.split('|')[0], p.item)
+  assert.equal(valor.split('|')[1], p.bg)
+  // and the cursor is the selection of the theme: accent background, dark glyph
+  assert.equal(cursor.split('|')[0], p.selected, `cursor fg: ${cursor}`)
+  assert.equal(cursor.split('|')[1], p.selectedBg, `cursor bg: ${cursor}`)
   app.destroy()
 })
 

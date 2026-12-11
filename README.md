@@ -13,7 +13,7 @@ node bin/deca.js --theme=nord    # start with another theme
 node bin/deca.js --256           # for terminals without truecolor
 node bin/deca.js backend stop    # stop the background backend
 node bin/deca.js                 # /connect: talk to a real model (NVIDIA)
-npm test                         # 139 TUI tests + 13 daemon tests
+npm test                         # 144 TUI tests + 13 daemon tests
 node scripts/render-test.js --overlay=themes   # see one frame without a TTY
 ```
 

@@ -581,7 +581,11 @@ export class App {
     // rules, the same as with clicks
     const ov = this.store.overlay
     if (ov && ov.items && ov.items.length) {
-      const zone = this.overlayZones.find((z) => ev.y === z.y && ev.x >= z.x && ev.x < z.x + z.w)
+      // a row may take more than one line (its description wraps): any of them
+      // is the row
+      const zone = this.overlayZones.find(
+        (z) => ev.y >= z.y && ev.y < z.y + (z.h || 1) && ev.x >= z.x && ev.x < z.x + z.w,
+      )
       if (zone && !zone.ruta && zone.index !== ov.index) {
         ov.index = zone.index
         this.previewThemeAt(ov.index)
@@ -601,7 +605,11 @@ export class App {
     // --- autocompletion popup: the row under the mouse is selected ---------
     // (the whole row reacts, as with the arrows: ↑↓ move, ⇥ completes)
     if (this.popup && this.popup.items.length) {
-      const zone = this.popupZones.find((z) => ev.y === z.y && ev.x >= z.x && ev.x < z.x + z.w)
+      // a row may take more than one line (its description wraps): any of
+      // them is the row
+      const zone = this.popupZones.find(
+        (z) => ev.y >= z.y && ev.y < z.y + (z.h || 1) && ev.x >= z.x && ev.x < z.x + z.w,
+      )
       if (zone) {
         if (zone.index !== this.popup.index) {
           this.popup.index = zone.index
@@ -740,7 +748,9 @@ export class App {
         }
       }
       if (ev.action === 'down' && ev.button === 'left') {
-        const zone = this.popupZones.find((z) => ev.y === z.y && ev.x >= z.x && ev.x < z.x + z.w)
+        const zone = this.popupZones.find(
+          (z) => ev.y >= z.y && ev.y < z.y + (z.h || 1) && ev.x >= z.x && ev.x < z.x + z.w,
+        )
         if (zone) {
           // a click runs the command too (unless it still needs its argument)
           this.applyPopupRow(zone.index)
@@ -807,7 +817,10 @@ export class App {
     // --- dialog open: its rows are clickable too ------------------------------
     if (this.store.overlay) {
       const ov = this.store.overlay
-      const zone = this.overlayZones.find((z) => ev.y === z.y && ev.x >= z.x && ev.x < z.x + z.w)
+      // a row of a dialog may take more than one line: any of them is the row
+      const zone = this.overlayZones.find(
+        (z) => ev.y >= z.y && ev.y < z.y + (z.h || 1) && ev.x >= z.x && ev.x < z.x + z.w,
+      )
       // a click on the path line of the browser: the cursor goes there to edit
       if (zone && zone.ruta && ov.type === 'cd' && ev.action === 'down') {
         ov.edit = true

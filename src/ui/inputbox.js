@@ -3,7 +3,7 @@
 // ---------------------------------------------------------------------------
 
 import { BOX } from '../core/ansi.js'
-import { truncate, strWidth } from '../core/text.js'
+import { truncate, strWidth, wrapKeep } from '../core/text.js'
 
 /**
  * Draws the rounded input box.
@@ -73,14 +73,22 @@ export function renderInput(screen, t, rect, buf, opts = {}) {
 }
 
 /**
+ * ROWS the popup may occupy above the input box. It is the budget of the
+ * window: a row whose description wraps spends more than one, so the count of
+ * ITEMS that fit is only known when drawing (see `popup.fit`).
+ */
+export function popupRowBudget(layout) {
+  const available = Math.max(3, (layout.status.y - 1) - (layout.messages.y + 1))
+  return Math.min(8, available)
+}
+
+/**
  * Rows that fit in the popup window: the SAME count as when drawing it (the
  * wheel needs it to scroll the list, and the render is the only one who knows
  * how much room there is above the input box).
  */
 export function popupVisibleRows(layout, total) {
-  const available = Math.max(3, (layout.status.y - 1) - (layout.messages.y + 1))
-  const maxRows = Math.min(8, available)
-  return Math.max(1, Math.min(total, maxRows))
+  return Math.max(1, Math.min(total, popupRowBudget(layout)))
 }
 
 /**
@@ -89,26 +97,64 @@ export function popupVisibleRows(layout, total) {
  * ↑↓, with the mouse wheel, and it shows ▴▾ indicators. The rectangle it ends
  * up occupying is kept in `popup.rect` (the wheel uses it to know whether it
  * is over the list or over the chat behind it).
+ * A row is 1 + the rows its description needs: the text wraps instead of
+ * getting cut, and its clickable zone covers all of them (`h`).
  *
- * @returns {Array<{index, x, y, w}>} clickable zones (for the mouse)
+ * @returns {Array<{index, x, y, w, h}>} clickable zones (for the mouse)
  */
 export function renderPopup(screen, t, layout, popup) {
   if (!popup || !popup.items || !popup.items.length) return []
 
   const total = popup.items.length
-  const rows = popupVisibleRows(layout, total)
-
-  // the window follows the selected item
-  let top = popup.scrollTop || 0
-  const index = Math.min(Math.max(0, popup.index || 0), total - 1)
-  if (index < top) top = index
-  if (index > top + rows - 1) top = index - rows + 1
-  top = Math.max(0, Math.min(top, Math.max(0, total - rows)))
-  popup.scrollTop = top
-
   const boxW = Math.min(layout.width - 2, 66)
-  const boxH = rows + 3 // border + items + hint + border
   const bx = 1
+
+  // --- measure every row: 1 + the rows its description needs -----------------
+  const labelShare = Math.floor(boxW * 0.4)
+  const labelW = Math.min(
+    labelShare,
+    popup.items.reduce((m, it) => Math.max(m, strWidth(it.label || '')), 0),
+  )
+  const dx = 6 + labelW + 2
+  const rightEdge = bx + boxW - 3
+  const filas = popup.items.map((it) => {
+    const etiquetaW = Math.min(strWidth(it.label || ''), labelShare)
+    const dw = rightEdge - dx - 2
+    const descLines = it.desc && dw > 4 ? wrapKeep(it.desc, dw) : []
+    return { it, labelW: etiquetaW, descLines, h: Math.max(1, descLines.length) }
+  })
+
+  // --- the window: whole rows, from `top`, until the rows run out ------------
+  // `popup.fit` = rows that fit, as measured the last time: the window moves
+  // just enough to show the marked row, as the arrows do
+  const avail = Math.max(1, popupRowBudget(layout))
+  const sel = Math.min(Math.max(0, popup.index || 0), total - 1)
+  const fitAntes = Math.max(1, popup.fit || avail)
+  let top = Math.max(0, popup.scrollTop || 0)
+  if (sel < top) top = sel
+  if (sel > top + fitAntes - 1) top = sel - fitAntes + 1
+  const ventana = (ini) => {
+    const out = []
+    let used = 0
+    for (let i = ini; i < filas.length && used < avail; i++) {
+      const h = filas[i].h
+      if (used + h > avail && out.length) break
+      out.push(i)
+      used += h
+    }
+    return { vis: out, used }
+  }
+  let { vis, used } = ventana(top)
+  // the marked row is always in the window, whatever the estimate said
+  if (vis.length && !vis.includes(sel)) {
+    top = sel
+    ;({ vis, used } = ventana(top))
+  }
+  popup.scrollTop = top
+  // how many rows fit here: the wheel uses it to know where the list ends
+  popup.fit = vis.length
+
+  const boxH = used + 3 // border + rows + hint + border
   // just above the status row, without covering it
   const by = Math.max(layout.messages.y + 1, layout.status.y - boxH)
   popup.rect = { x: bx, y: by, w: boxW, h: boxH }
@@ -120,7 +166,7 @@ export function renderPopup(screen, t, layout, popup) {
 
   // --- top row with title and scroll markers ------------------------------
   const title = popup.title || (popup.kind === 'files' ? 'files' : 'commands')
-  const marks = (top > 0 ? '▴' : '') + (top + rows < total ? '▾' : '')
+  const marks = (top > 0 ? '▴' : '') + (top + vis.length < total ? '▾' : '')
   const count = ` ${total}${marks ? ' ' + marks : ''} `
   const label = ` ${title} `
   const fillW = Math.max(0, boxW - 2 - strWidth(label) - strWidth(count))
@@ -135,29 +181,28 @@ export function renderPopup(screen, t, layout, popup) {
 
   // --- items ----------------------------------------------------------------
   const zones = []
-  const labelW = Math.floor(boxW * 0.4)
-  const rightEdge = bx + boxW - 3
-
-  for (let r = 0; r < rows; r++) {
-    const i = top + r
-    const it = popup.items[i]
-    const rowY = by + 1 + r
+  let rowY = by + 1
+  for (const i of vis) {
+    const { it, labelW: etiquetaW, descLines, h } = filas[i]
     const selected = i === popup.index
     const rowBg = selected ? t.palette.selectedBg : bg
-
-    if (selected) screen.fill(bx + 1, rowY, boxW - 2, 1, { bg: t.palette.selectedBg })
+    // the row paints whole, so the wrapped description keeps the tint
+    if (selected) screen.fill(bx + 1, rowY, boxW - 2, h, { bg: t.palette.selectedBg })
 
     const marker = selected ? t.glyphs.pointer : ' '
     screen.text(bx + 2, rowY, marker + ' ', { fg: selected ? t.palette.selected : t.palette.itemDim, bg: rowBg }, 2)
-    screen.text(bx + 4, rowY, it.label, { fg: selected ? t.palette.selected : t.palette.item, bg: rowBg, bold: selected }, labelW)
-    if (it.desc) {
-      const dx = bx + 6 + labelW
-      const dw = rightEdge - dx - 2
-      if (dw > 4) screen.text(dx, rowY, truncate(it.desc, dw), { fg: selected ? t.palette.selected : t.palette.itemDim, bg: rowBg })
+    screen.text(bx + 4, rowY, it.label, { fg: selected ? t.palette.selected : t.palette.item, bg: rowBg, bold: selected }, etiquetaW)
+    // the description starts on the same row and continues on the ones below
+    for (let l = 0; l < descLines.length; l++) {
+      screen.text(dx, rowY + l, descLines[l], {
+        fg: selected ? t.palette.selected : t.palette.itemDim,
+        bg: selected ? t.palette.selectedBg : bg,
+      })
     }
 
     // the whole row is clickable
-    zones.push({ index: i, x: bx + 1, y: rowY, w: boxW - 2 })
+    zones.push({ index: i, x: bx + 1, y: rowY, w: boxW - 2, h })
+    rowY += h
   }
 
   // --- key hint -------------------------------------------------------------
@@ -182,20 +227,22 @@ export function movePopup(popup, dir) {
  * Scrolls the popup window (the wheel): the LIST moves, the selection stays
  * where it is. Only when the scroll would take the marked row out of sight
  * does it stick to the edge: a list never lets its marker disappear (and the
- * render would pull the window back to it anyway).
- * @param {number} rows rows that fit (see popupVisibleRows)
+ * render would pull the window back to it anyway). Where the list ends comes
+ * from what the drawing measured (`popup.fit`), never from the estimate.
  */
 export function scrollPopup(popup, dir, rows) {
   if (!popup || !popup.items.length) return
   const total = popup.items.length
-  const last = Math.max(0, total - rows)
+  const fit = Math.max(1, popup.fit || rows)
+  const last = Math.max(0, total - fit)
   const top = Math.max(0, Math.min(popup.scrollTop || 0, last))
   const next = Math.max(0, Math.min(top + dir, last))
   if (next === top) return // there is no more list in that direction
   popup.scrollTop = next
+  // the marker sticks to the edge it would lose: a list never loses it
   const index = Math.min(Math.max(0, popup.index || 0), total - 1)
   if (index < next) popup.index = next
-  else if (index > next + rows - 1) popup.index = next + rows - 1
+  else if (index > next + fit - 1) popup.index = next + fit - 1
 }
 
 /** Moves the popup window to a specific position */

@@ -35,10 +35,16 @@ export function hexTo256(hex) {
   return 16 + 36 * Math.round((r / 255) * 5) + 6 * Math.round((g / 255) * 5) + Math.round((b / 255) * 5)
 }
 
-/** Builds the SGR code for a flat style {fg,bg,bold,...} */
+/**
+ * Builds the SGR code for a flat style {fg,bg,bold,...}.
+ * It always starts from a clean slate (the `0` of the sequence): SGR codes are
+ * ADDITIVE, so a chunk that only sets its color would otherwise keep the bold
+ * (or the italic) of the chunk before it on the same row — a notice in bold
+ * left everything behind it bold until the end of the row.
+ */
 export function styleToSgr(style, use256 = false) {
   if (!style) return ''
-  const codes = []
+  const codes = ['0']
   if (style.fg) {
     if (use256) codes.push(`38;5;${hexTo256(style.fg) ?? 7}`)
     else {
@@ -60,7 +66,7 @@ export function styleToSgr(style, use256 = false) {
   if (style.blink) codes.push('5')
   if (style.inverse) codes.push('7')
   if (style.strike) codes.push('9')
-  return codes.length ? ESC + codes.join(';') + 'm' : ''
+  return ESC + codes.join(';') + 'm'
 }
 
 export const RESET = ESC + '0m'
