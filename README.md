@@ -333,15 +333,16 @@ them is the tint change. To adjust the intensity edit
 When they do not all fit, the bar **shrinks them like a browser, little by
 little**: each tab starts at the width of its name (never past `MAX_TAB`) and
 gives up proportionally, so the long names lose more than the short ones (the
-widths stay varied and the short names keep whole) down to a minimum of 6
-columns. There are no jumps and no padding: a tab is never wider than its name
-needs. Only when not even that fits the bar enters compact mode: the tabs show
-their number and the bar becomes a window that scrolls with **`<`** and **`>`**
-(or the mouse wheel over the bar). The window starts EXACTLY where you leave it:
-it never snaps back to the active tab — when the active one is out of view the
-counter says which one it is (`6/23 chats · #11`). Moving the mouse over a tab
-lightens it a bit more, so you see which one you are pointing at; holding it
-down makes it glow, as with every other button
+widths stay varied and the short names keep whole). There are no jumps, no
+padding and no numbers: a tab is never wider than its name needs and never
+shows less than **4 characters** of it. Only when not even that fits the bar
+**scrolls**: it becomes a window that moves with **`<`** and **`>`** (or the
+mouse wheel over the bar), and the active tab takes the leftover of the window,
+so it always shows more of its name. The window starts EXACTLY where you leave
+it: it never snaps back to the active tab — when the active one is out of view
+the counter says which one it is (`6/23 chats · #11`). Moving the mouse over a
+tab lightens it a bit more, so you see which one you are pointing at; holding
+it down makes it glow, as with every other button
 (chips, `<` `>` `+`, `⧉` `✓` `✗`).
 
 ---

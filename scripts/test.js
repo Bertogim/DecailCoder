@@ -9,6 +9,7 @@ import { parseKeys } from '../src/core/keys.js'
 import { strWidth, truncate, wrapWords } from '../src/core/text.js'
 import { TextBuffer } from '../src/ui/editor.js'
 import { computeLayout } from '../src/ui/layout.js'
+import { planTabs } from '../src/ui/tabbar.js'
 import { WORKSPACE_COLORS } from '../src/state/store.js'
 import { themeNames } from '../themes/index.js'
 import { helpItems } from '../src/commands.js'
@@ -2060,9 +2061,9 @@ await okAsync('the last element creates a new chat', async () => {
   app.destroy()
 })
 
-// with many chats the bar goes compact: nothing falls off the screen, the
-// zones stay clickable and the active chat is readable
-await okAsync('many chats: the bar goes compact and nothing falls off screen', async () => {
+// with many chats the bar scrolls: nothing falls off the screen, the zones
+// stay clickable and every tab shows its name (never a bare number)
+await okAsync('many chats: the bar scrolls and nothing falls off screen', async () => {
   for (const cols of [40, 60, 96]) {
     const app = makeApp(cols, 20)
     await app.start()
@@ -2078,19 +2079,21 @@ await okAsync('many chats: the bar goes compact and nothing falls off screen', a
       assert.ok(z.w >= 1, 'valid zone width')
       assert.ok(z.w <= 28, 'no tab wider than the maximum')
     }
+    // every visible tab paints at least 4 characters: no number-only tabs
+    const tabs = app.tabZones.filter((z) => !z.chatId.startsWith('__'))
+    assert.ok(tabs.length >= 1, `there are visible tabs (${cols} cols)`)
+    for (const z of tabs) assert.ok(z.w >= 4, `a tab keeps 4 characters: ${z.w}`)
     // the counter does not overlap the tabs
     assert.ok(/\d+\/\d+ chats/.test(fila), `shown/total counter: ${JSON.stringify(fila.slice(-24))}`)
-    // the active one is legible: its number always, its name when it fits
-    assert.ok(/\b11\b/.test(fila), `the active tab is legible: ${JSON.stringify(fila)}`)
     assert.ok(
-      app.tabZones.some((z) => z.chatId === app.store.activeId),
+      tabs.some((z) => z.chatId === app.store.activeId),
       'the active tab has its clickable zone',
     )
     app.destroy()
   }
 })
 
-await okAsync('the tabs shrink like a browser before going compact', async () => {
+await okAsync('the tabs shrink like a browser before scrolling', async () => {
   // 55 cols: the three titles no longer fit whole, but they do shrink
   const app = makeApp(55, 20)
   await app.start()
@@ -2099,22 +2102,55 @@ await okAsync('the tabs shrink like a browser before going compact', async () =>
   const tabs = app.tabZones.filter((z) => !z.chatId.startsWith('__'))
   assert.equal(tabs.length, 3, 'the three tabs stay visible')
   assert.ok(fila.includes('welco…') && fila.includes('review ta…'), `they shrink: ${JSON.stringify(fila)}`)
-  assert.ok(!/\s2\s/.test(fila), 'compact numbers are not needed yet')
+  assert.ok(!/\s2\s/.test(fila), 'scrolling is not needed yet')
   // every tab shrinks proportionally (the longest keeps a couple more) and
   // none of them falls off the bar nor below the minimum
   const widths = tabs.map((z) => z.w)
   for (const w of widths) assert.ok(w >= 8 && w <= 15, `proportional width: ${w}`)
   assert.ok(Math.max(...widths) - Math.min(...widths) <= 4, `proportional: ${widths.join(',')}`)
   for (const z of tabs) assert.ok(z.x + z.w <= 55, 'nothing falls off the screen')
-  // at 40 there is not even room for the minimum: the bar goes compact
+  // at 40 there is not even room for the minimum: the bar scrolls
   const narrow = makeApp(40, 20)
   await narrow.start()
   narrow.render()
   const fila2 = narrow.screen.toPlain()[0]
-  assert.ok(/\s2\s/.test(fila2), `at the limit it goes compact: ${JSON.stringify(fila2)}`)
-  assert.ok(!fila2.includes('welcome'), 'compact tabs only show the number')
+  const zones2 = narrow.tabZones.map((z) => z.chatId)
+  assert.ok(zones2.includes('__next__'), `at the limit it scrolls: ${JSON.stringify(fila2)}`)
+  assert.ok(fila2.includes('welc'), `the tabs keep their name: ${JSON.stringify(fila2)}`)
+  // what is seen never degenerates into a number
+  for (const z of narrow.tabZones.filter((z) => !z.chatId.startsWith('__'))) {
+    assert.ok(z.w >= 4, `a tab keeps 4 characters: ${z.w}`)
+  }
   app.destroy()
   narrow.destroy()
+})
+
+// the floor is 4 characters and the numbers are gone: planTabs says so with
+// many chats and no width, on any screen
+// (MIN_TAB_PLAN mirrors MIN_TAB of the bar: floor title + 2 of margin)
+const MIN_TAB_PLAN = 6
+
+ok('planTabs: at the floor a tab keeps 4 characters and no numbers', () => {
+  const chats = Array.from({ length: 40 }, (_, i) => ({
+    id: `c${i}`,
+    title: `chat number ${i + 1}`,
+  }))
+  for (const budget of [10, 14, 20, 30, 64, 100]) {
+    const p = planTabs(chats, 'c37', budget, 0, true)
+    assert.ok(p.scroll, `it scrolls with budget ${budget}`)
+    assert.ok(p.shown.length >= 1, `something is visible (${budget})`)
+    const total = p.shown.reduce((s, t) => s + t.w, 0)
+    assert.ok(total <= Math.max(MIN_TAB_PLAN, budget - 4), `the window fits (${budget})`)
+    for (const t of p.shown) {
+      assert.ok(!/^\d+$/.test(t.title), `no numbers as labels: ${JSON.stringify(t.title)}`)
+      assert.ok(strWidth(t.title) >= 4 || t.title === t.original, `4 characters: ${JSON.stringify(t.title)}`)
+      assert.ok(t.w >= 4, `the zone paints them: ${t.w}`)
+    }
+  }
+  // the active one gets the leftover of the window: more letters of its name
+  const p = planTabs(chats, 'c37', 20, 0, true)
+  const act = p.shown.find((t) => t.active)
+  assert.ok(act && strWidth(act.title) > 4, `the active one shows more: ${act && act.title}`)
 })
 
 await okAsync('the < > buttons scroll the tab window', async () => {
@@ -2256,7 +2292,7 @@ await okAsync('the + button also lightens on hover', async () => {
 await okAsync('the < > buttons glow on hold and keep scrolling the window', async () => {
   const app = makeApp(60, 20)
   await app.start()
-  for (let i = 0; i < 8; i++) app.newChat() // more chats than fit: compact mode
+  for (let i = 0; i < 8; i++) app.newChat() // more chats than fit: scroll mode
   app.store.activate(0) // window at the start: hidden tabs on the right
   app.render()
   const next = app.tabZones.find((z) => z.chatId === '__next__')
