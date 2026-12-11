@@ -1,5 +1,5 @@
 // ---------------------------------------------------------------------------
-// overlays.js — floating dialogs: theme picker, help, commands, agents
+// overlays.js — floating dialogs: theme picker, help, commands, providers...
 // Includes scroll when the list does not fit on screen.
 // ---------------------------------------------------------------------------
 
@@ -41,8 +41,10 @@ export function renderOverlay(screen, t, overlay, width, height) {
   if (!overlay) return []
   // everything behind the dialog goes dark: only the dialog stays bright
   scrim(screen, t)
-  // renaming a workspace: a name editor, not a list
-  if (overlay.type === 'ws-rename') return renderRename(screen, t, overlay, width, height)
+  // renaming a workspace or pasting an API key: a line, not a list
+  if (overlay.type === 'ws-rename' || overlay.type === 'connect-key') {
+    return renderRename(screen, t, overlay, width, height)
+  }
   const all = overlay.items || []
 
   const boxW = Math.min(width - 4, Math.max(44, overlay.minWidth || 46))
@@ -82,7 +84,9 @@ export function renderOverlay(screen, t, overlay, width, height) {
                     ? 'message'
                     : overlay.type === 'agents'
                   ? 'agents'
-                  : overlay.title || 'picker'
+                  : overlay.type === 'connect'
+                    ? 'connect a provider'
+                    : overlay.title || 'picker'
 
   // --- visible window (for the title indicators) ---------------------------
   const top = clampScroll(overlay, all.length, rows)
@@ -164,7 +168,9 @@ export function renderOverlay(screen, t, overlay, width, height) {
             ? ' ↑↓ move   ⏎ switch   r rename   c color   p path   x close   esc exit '
             : overlay.type === 'msg-actions'
               ? ' ↑↓ move   ⏎ apply   esc cancel '
-              : ' ↑↓ move   ⏎ select   esc close '
+              : overlay.type === 'connect'
+                ? ' ↑↓ move   ⏎ connect   d disconnect   esc close '
+                : ' ↑↓ move   ⏎ select   esc close '
     screen.text(bx + 3, by + boxH - 2, hint, { fg: p.shortcut, bg: p.bg }, boxW - 6)
   }
 
@@ -179,11 +185,14 @@ export function renderOverlay(screen, t, overlay, width, height) {
 }
 
 /**
- * Dialog to rename a workspace: the current name in a line with a cursor
- * block (⏎ saves, esc cancels). No clickable rows: everything is typing.
+ * A one-line prompt: rename a workspace ('ws-rename') or paste the API key of
+ * a provider ('connect-key'). The value goes in a line with a cursor block
+ * (⏎ accepts, esc cancels); the key is masked with bullets so a shoulder
+ * surfer reads nothing. No clickable rows: everything is typing.
  * @returns {[]} never any clickable zone
  */
 function renderRename(screen, t, overlay, width, height) {
+  const key = overlay.type === 'connect-key'
   const p = t.palette
   const boxW = Math.min(width - 4, Math.max(44, 48))
   const boxH = 6
@@ -196,7 +205,7 @@ function renderRename(screen, t, overlay, width, height) {
   screen.fill(bx, by, boxW, boxH, { bg: p.bg })
 
   // title
-  const title = ' rename workspace '
+  const title = key ? ` ${overlay.title || 'provider'} api key ` : ' rename workspace '
   screen.text(bx, by, BOX.rounded.tl + title + BOX.rounded.h.repeat(boxW - 2 - strWidth(title)) + BOX.rounded.tr, border, boxW)
   for (let row = by + 1; row < by + boxH - 1; row++) {
     screen.text(bx, row, BOX.rounded.v, border, 1)
@@ -204,10 +213,11 @@ function renderRename(screen, t, overlay, width, height) {
   }
   screen.text(bx, by + boxH - 1, BOX.rounded.bl + BOX.rounded.h.repeat(boxW - 2) + BOX.rounded.br, border, boxW)
 
-  // the name: label + text + a cursor block where you are typing
+  // the value: label + text + a cursor block where you are typing
   const input = overlay.input
-  const value = String(input?.value || '')
-  const label = ' name: '
+  const raw = String(input?.value || '')
+  const value = key ? '•'.repeat(Array.from(raw).length) : raw
+  const label = key ? ' api key: ' : ' name: '
   const innerW = boxW - 4 - strWidth(label)
   const view = truncate(value, innerW)
   screen.text(bx + 2, by + 2, label, { fg: p.itemDim, bg: p.bg }, strWidth(label))
@@ -215,8 +225,19 @@ function renderRename(screen, t, overlay, width, height) {
   const cx = Math.min(innerW, input ? input.cx : 0)
   screen.text(bx + 2 + strWidth(label) + cx, by + 2, ' ', { fg: p.selectedBg, bg: p.selected, bold: true }, 1)
 
+  // second line: where the key comes from (the key does not say it in the clear)
+  if (key) {
+    screen.text(
+      bx + 2, by + 3, truncate(overlay.hint || 'paste the key and press enter', boxW - 4),
+      { fg: p.shortcut, bg: p.bg }, boxW - 4,
+    )
+  }
+
   // hint
-  screen.text(bx + 3, by + boxH - 2, ' ⏎ save   esc cancel ', { fg: p.shortcut, bg: p.bg }, boxW - 6)
+  screen.text(
+    bx + 3, by + boxH - 2, key ? ' ⏎ connect   esc cancel ' : ' ⏎ save   esc cancel ',
+    { fg: p.shortcut, bg: p.bg }, boxW - 6,
+  )
   return []
 }
 

@@ -4,6 +4,9 @@
 // ---------------------------------------------------------------------------
 
 import assert from 'node:assert/strict'
+import path from 'node:path'
+import { tmpdir } from 'node:os'
+import { readFileSync, rmSync } from 'node:fs'
 import { App } from '../src/app.js'
 import { parseKeys } from '../src/core/keys.js'
 import { strWidth, truncate, wrapWords } from '../src/core/text.js'
@@ -13,6 +16,7 @@ import { planTabs } from '../src/ui/tabbar.js'
 import { WORKSPACE_COLORS } from '../src/state/store.js'
 import { themeNames } from '../themes/index.js'
 import { helpItems } from '../src/commands.js'
+import { apiKeyOf, forgetApiKey, setFetchImpl } from '../src/ai/providers.js'
 
 let passed = 0
 let failed = 0
@@ -1954,29 +1958,221 @@ await okAsync('ctrl+c exits, ctrl+w closes the chat and ctrl+s lists sessions', 
 })
 
 await okAsync('ctrl+d opens the model picker, with preview', async () => {
+  // without a connected provider the picker has ONE option: the local engine
+  // (the real ones appear when /connect detects them, see the section below)
   const app = makeApp()
   await app.start()
-  const before = `${app.store.provider}/${app.store.model}`
   await type(app, '\x04') // ctrl+d
   assert.equal(app.store.overlay?.type, 'models')
-  assert.ok(app.store.overlay.items.length > 3)
-  await type(app, '\x1b[B')
-  assert.notEqual(`${app.store.provider}/${app.store.model}`, before, 'it must preview')
-  const elegido = `${app.store.provider}/${app.store.model}`
+  assert.equal(app.store.overlay.items.length, 1, 'only the local engine until something is connected')
+  assert.equal(app.store.overlay.items[0].label, 'decail-1')
   await type(app, '\r')
-  assert.equal(`${app.store.provider}/${app.store.model}`, elegido)
-  assert.equal(app.store.overlay, null)
+  assert.equal(`${app.store.provider}/${app.store.model}`, 'decail/decail-1')
   // esc restaura el anterior
   const app2 = makeApp()
   await app2.start()
   const original = `${app2.store.provider}/${app2.store.model}`
   await type(app2, '\x04')
-  await type(app2, '\x1b[B')
-  await type(app2, '\x1b[B')
   await type(app2, '\x1b')
   assert.equal(`${app2.store.provider}/${app2.store.model}`, original, 'esc must restore')
   app2.destroy()
+  app.destroy()
 })
+
+// ---------------------------------------------------------------------------
+console.log('\napp: /connect and real providers')
+
+// the keys are written to their own DECAIL_HOME: the real one is not touched
+const DECAIL_TEST_HOME = path.join(tmpdir(), `decail-keys-test-${process.pid}`)
+const decailHomeAntes = process.env.DECAIL_HOME
+process.env.DECAIL_HOME = DECAIL_TEST_HOME
+try { rmSync(DECAIL_TEST_HOME, { recursive: true, force: true }) } catch { /* new */ }
+
+// a fake of the NVIDIA API: no network and no key in the tests
+const API_MODELS = [
+  { id: 'nvidia/llama-3.1-nemotron-70b-instruct', owned_by: 'nvidia' },
+  { id: 'meta/llama-3.3-70b-instruct', owned_by: 'meta' },
+]
+// the API answers them sorted by id: so the first one is the "meta" one
+const API_MODELS_ORDENADOS = [...API_MODELS].sort((a, b) => a.id.localeCompare(b.id))
+const API_SSE =
+  'data: {"choices":[{"delta":{"content":"Hola"}}]}\n\n' +
+  'data: {"choices":[{"delta":{"content":" decail"}}]}\n\n' +
+  'data: [DONE]\n\n'
+
+let lastChatBody = null
+let apiFail = false
+
+const fakeFetch = async (url, init = {}) => {
+  const u = String(url)
+  if (u.endsWith('/v1/models')) {
+    if (apiFail) return { ok: false, status: 401, json: async () => ({ error: { message: 'invalid key' } }) }
+    return { ok: true, status: 200, json: async () => ({ data: API_MODELS }) }
+  }
+  if (u.endsWith('/v1/chat/completions')) {
+    if (apiFail) return { ok: false, status: 401, json: async () => ({ error: { message: 'invalid key' } }) }
+    lastChatBody = JSON.parse(init.body)
+    const enc = new TextEncoder()
+    let sent = false
+    return {
+      ok: true,
+      status: 200,
+      body: {
+        getReader: () => ({
+          read: async () => (sent ? { done: true } : ((sent = true), { done: false, value: enc.encode(API_SSE) })),
+        }),
+      },
+    }
+  }
+  return { ok: false, status: 404, json: async () => ({ error: { message: 'not found' } }) }
+}
+
+setFetchImpl(fakeFetch)
+
+await okAsync('/connect opens the menu of providers (only nvidia is connectable)', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/connect\r')
+  assert.equal(app.store.overlay?.type, 'connect')
+  const labels = app.store.overlay.items.map((i) => i.label)
+  assert.ok(labels.includes('NVIDIA NIM'), `nvidia is in the menu: ${labels}`)
+  assert.ok(labels.includes('Google Gemini') && labels.includes('Groq'), 'the announced ones too')
+  // only nvidia is connectable: the rest say so on their row
+  const gemini = app.store.overlay.items.find((i) => i.label === 'Google Gemini')
+  assert.equal(gemini.ready, false, 'and they are not ready')
+  assert.equal(app.store.overlay.items.find((i) => i.label === 'NVIDIA NIM').ready, true)
+  app.render()
+  const fila = app.screen.toPlain().find((l) => l.includes('NVIDIA NIM'))
+  assert.ok(fila && fila.includes('needs an API key'), `the row says it: ${JSON.stringify(fila)}`)
+  app.destroy()
+})
+
+await okAsync('a provider that is not ready says "coming soon"', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/connect\r')
+  await type(app, '\x1b[B') // gemini
+  await type(app, '\r')
+  assert.equal(app.store.overlay?.type, 'connect', 'the menu stays open')
+  assert.ok(app.toast && /coming soon/.test(app.toast.text), `notice: ${app.toast?.text}`)
+  app.destroy()
+})
+
+await okAsync('clicking nvidia asks for the API key (masked)', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/connect\r')
+  app.render()
+  const zone = app.overlayZones.find((z) => app.store.overlay.items[z.index]?.id === 'nvidia')
+  assert.ok(zone, 'the nvidia row is clickable')
+  await type(app, `\x1b[<0;${zone.x + 3};${zone.y + 1}M`) // click
+  assert.equal(app.store.overlay?.type, 'connect-key')
+  assert.equal(app.store.overlay.providerId, 'nvidia')
+  // the key is masked: what is typed never shows in the clear
+  await type(app, 'nvapi-secret')
+  app.render()
+  const fila = app.screen.toPlain().find((l) => l.includes('api key:'))
+  assert.ok(fila && fila.includes('•'.repeat(8)), `masked: ${JSON.stringify(fila)}`)
+  assert.ok(!fila.includes('nvapi-secret'), 'the key never paints')
+  // esc cancels without saving anything
+  await type(app, '\x1b')
+  assert.equal(app.store.overlay, null)
+  assert.equal(apiKeyOf('nvidia'), null, 'nothing was saved')
+  app.destroy()
+})
+
+await okAsync('a working key connects, detects the models and chooses the first one', async () => {
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  await type(app, '/connect\r')
+  await type(app, '\x1b[B') // gemini: esc back? no: down and up to nvidia
+  await type(app, '\x1b[A')
+  await type(app, '\r') // nvidia
+  assert.equal(app.store.overlay?.type, 'connect-key')
+  await type(app, 'nvapi-test-123\r')
+  // the API is asked for its models: connected when it answers
+  assert.ok(await waitFor(() => app.toast && /connected/.test(app.toast.text), 3000), `notice: ${app.toast?.text}`)
+  assert.equal(app.store.provider, 'nvidia', 'the provider switches to the real one')
+  assert.equal(app.store.model, API_MODELS_ORDENADOS[0].id, 'and it starts on the first detected model')
+  assert.equal(app.detectedModels.length, 2, 'both detected models are kept')
+  assert.ok(await waitFor(() => app.store.overlay?.type === 'models'), 'and the model picker opens to choose')
+  // the key is on disk, in ~/.decail/keys.json
+  const file = path.join(DECAIL_TEST_HOME, 'keys.json')
+  assert.equal(JSON.parse(readFileSync(file, 'utf8')).nvidia, 'nvapi-test-123', 'the key is saved')
+  // the menu now shows it connected
+  await type(app, '\x1b')
+  await type(app, '/connect\r')
+  const fila = app.screen.toPlain().find((l) => l.includes('NVIDIA NIM') && l.includes('✓'))
+  assert.ok(fila && fila.includes('connected · 2 models'), `the menu says it: ${JSON.stringify(fila)}`)
+  app.destroy()
+})
+
+await okAsync('an invalid key is not saved', async () => {
+  apiFail = true
+  try {
+    const app = makeApp()
+    await app.start()
+    forgetApiKey('nvidia')
+    await type(app, '/connect\r')
+    await type(app, '\r') // nvidia
+    await type(app, 'nvapi-bad\r')
+    assert.ok(await waitFor(() => app.toast && /did not work/.test(app.toast.text), 3000), `notice: ${app.toast?.text}`)
+    assert.equal(apiKeyOf('nvidia'), null, 'nothing is left behind')
+    assert.equal(app.store.provider, 'decail', 'and the provider does not move')
+    app.destroy()
+  } finally {
+    apiFail = false
+  }
+})
+
+await okAsync('with nvidia connected the answer streams from the API (no tools)', async () => {
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  await type(app, '/connect\r')
+  await type(app, '\r')
+  await type(app, 'nvapi-test-123\r')
+  assert.ok(await waitFor(() => app.store.provider === 'nvidia', 3000), 'connected')
+  await type(app, '\x1b') // close the model picker
+  await type(app, 'hola nvidia\r')
+  assert.ok(await waitFor(() => app.store.active.messages.some((m) => m.role === 'assistant'), 3000), 'the answer arrives')
+  const respuesta = app.store.active.messages.filter((m) => m.role === 'assistant').at(-1)
+  assert.equal(respuesta.parts.find((p) => p.type === 'text').text, 'Hola decail', 'streamed from the API')
+  // and what went over: the history as messages, with the chosen model
+  // (the welcome chat already carries its seeded system + assistant message)
+  assert.equal(lastChatBody.model, API_MODELS_ORDENADOS[0].id)
+  assert.deepEqual(
+    lastChatBody.messages.map((m) => m.role),
+    ['system', 'assistant', 'user'],
+    'the history travels (tools are not sent yet)',
+  )
+  assert.equal(lastChatBody.messages.at(-1).content, 'hola nvidia')
+  app.destroy()
+})
+
+await okAsync('/disconnect forgets the key and goes back to the local engine', async () => {
+  const app = makeApp()
+  await app.start()
+  assert.ok(apiKeyOf('nvidia'), 'the key of the previous test is there')
+  await type(app, '/disconnect\r')
+  assert.equal(apiKeyOf('nvidia'), null, 'the key is gone')
+  assert.equal(app.store.provider, 'decail', 'back to the local provider')
+  assert.equal(app.store.model, 'decail-1')
+  assert.ok(app.toast && /disconnected/.test(app.toast.text), `notice: ${app.toast?.text}`)
+  // and without a key the turns go back to the simulated engine
+  await type(app, 'hola\r')
+  assert.ok(await waitFor(() => app.store.active.messages.some((m) => m.role === 'assistant'), 3000))
+  const text = app.store.active.messages.filter((m) => m.role === 'assistant').at(-1).parts.find((p) => p.type === 'text').text
+  assert.ok(text.includes('decail'), `the simulated engine answers: ${JSON.stringify(text.slice(0, 40))}`)
+  app.destroy()
+})
+
+// the fake API goes away: from here the tests that follow must not depend on it
+setFetchImpl(null)
+try { rmSync(DECAIL_TEST_HOME, { recursive: true, force: true }) } catch { /* nothing */ }
+if (decailHomeAntes === undefined) delete process.env.DECAIL_HOME
+else process.env.DECAIL_HOME = decailHomeAntes
 
 await okAsync('help does not use weird symbols', async () => {
   const items = helpItems()

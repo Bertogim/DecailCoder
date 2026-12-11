@@ -13,6 +13,10 @@ import { rmSync, writeFileSync } from 'node:fs'
 import { Backend } from '../src/backend/index.js'
 import { BackendServer } from '../src/backend/server.js'
 import { BackendClient } from '../src/backend/client.js'
+import { saveApiKey, forgetApiKey, setFetchImpl } from '../src/ai/providers.js'
+
+/** Body of the last chat completion the fake API saw */
+let ultimoBody = null
 
 let passed = 0
 let failed = 0
@@ -136,6 +140,73 @@ await ok('interrupt reaches the turn on the daemon', async () => {
   assert.ok(await waitFor(() => chat.busy), 'it starts')
   client.interrupt(chat.id)
   assert.ok(await waitFor(() => chat.busy === false), 'and stops')
+})
+
+// the turns of the daemon also route to a REAL provider when one is connected
+// (the key lives in ~/.decail/keys.json, the same file the frontends write)
+await ok('a connected provider makes the daemon answer over the network', async () => {
+  // the key of this test goes to its own DECAIL_HOME: the real one is not touched
+  const home = process.env.DECAIL_HOME
+  process.env.DECAIL_HOME = path.join(tmpdir(), `decail-daemon-keys-${process.pid}`)
+  try {
+    rmSync(process.env.DECAIL_HOME, { recursive: true, force: true })
+  } catch { /* new */ }
+  saveApiKey('nvidia', 'nvapi-daemon-test')
+  // the fake API of this test (no network): it answers with SSE, as NVIDIA does
+  setFetchImpl(async (url, init = {}) => {
+    if (String(url).endsWith('/v1/models')) {
+      return { ok: true, json: async () => ({ data: [{ id: 'meta/llama-3.3-70b-instruct', owned_by: 'meta' }] }) }
+    }
+    ultimoBody = JSON.parse(init.body)
+    const enc = new TextEncoder()
+    let sent = false
+    return {
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: async () =>
+            sent ? { done: true } : ((sent = true), { done: false, value: enc.encode('data: {"choices":[{"delta":{"content":"desde el daemon"}}]}\n\ndata: [DONE]\n\n') }),
+        }),
+      },
+    }
+  })
+
+  // what the frontend does on /connect: provider + model travel as data
+  client.store.provider = 'nvidia'
+  client.store.model = 'meta/llama-3.3-70b-instruct'
+  assert.ok(await waitFor(() => backend.store.provider === 'nvidia'), 'the daemon knows the provider')
+  const chat = client.store.active
+  chat.clear()
+  client.send(chat.id, 'hola daemon')
+  assert.ok(
+    await waitFor(() => !chat.busy && chat.messages.some((m) => m.role === 'assistant'), 8000),
+    'the turn ends',
+  )
+  const respuesta = chat.messages.filter((m) => m.role === 'assistant').at(-1)
+  assert.equal(respuesta.parts.find((p) => p.type === 'text').text, 'desde el daemon', 'streamed from the API')
+  assert.equal(ultimoBody.model, 'meta/llama-3.3-70b-instruct', 'with the model the frontend chose')
+  assert.equal(ultimoBody.messages.at(-1).content, 'hola daemon')
+
+  // /disconnect leaves it as it was: the simulated engine answers again
+  forgetApiKey('nvidia')
+  client.store.provider = 'decail'
+  client.store.model = 'decail-1'
+  chat.clear()
+  client.send(chat.id, 'hola local')
+  assert.ok(
+    await waitFor(() => !chat.busy && chat.messages.some((m) => m.role === 'assistant'), 8000),
+    'the turn ends',
+  )
+  const local = chat.messages.filter((m) => m.role === 'assistant').at(-1)
+  assert.ok(local.parts.find((p) => p.type === 'text').text.includes('Understood'), 'the simulated engine answers')
+
+  setFetchImpl(null)
+  forgetApiKey('nvidia')
+  try {
+    rmSync(process.env.DECAIL_HOME, { recursive: true, force: true })
+  } catch { /* nothing */ }
+  if (home === undefined) delete process.env.DECAIL_HOME
+  else process.env.DECAIL_HOME = home
 })
 
 await ok('the daemon keeps the state with the frontend gone', async () => {

@@ -58,6 +58,7 @@ if (scroll) app.store.active.scroll = scroll
 const overlay = getFlag('overlay', null)
 if (overlay === 'themes') app.openThemePicker()
 if (overlay === 'help') app.store.openOverlay({ type: 'help', index: 0, minWidth: 68, items: helpItems() })
+if (overlay === 'connect') app.openConnect()
 if (overlay === 'cd') app.openCd()
 
 const popup = getFlag('popup', null)

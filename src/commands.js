@@ -2,7 +2,8 @@
 // commands.js — slash commands (/help, /theme, /clear, ...)
 // ---------------------------------------------------------------------------
 
-import { models, findModel, modelLabel } from './models.js'
+import { findModel } from './models.js'
+import { PROVIDERS, providerById, apiKeyOf } from './ai/providers.js'
 
 export const commands = [
   { label: '/help', desc: 'shows the keyboard shortcuts', shortcut: '^?', run: 'help' },
@@ -18,6 +19,8 @@ export const commands = [
   { label: '/agent plan', desc: 'plan mode (read only)', shortcut: '⇧tab', run: 'agent-plan' },
   { label: '/model', desc: 'AI model picker', shortcut: '^d', run: 'model-list' },
   { label: '/model <id>', desc: 'switches the model directly', run: 'model' },
+  { label: '/connect', desc: 'connect a real AI provider (API key)', shortcut: '^k', run: 'connect' },
+  { label: '/disconnect', desc: 'forget the API key of a provider', run: 'disconnect' },
   { label: '/sessions', desc: 'picker with every chat (open or close)', shortcut: '^s', run: 'sessions' },
   { label: '/status', desc: 'system and context state', run: 'status' },
   { label: '/exit', desc: 'exit the application', shortcut: '^q', run: 'exit' },
@@ -96,12 +99,13 @@ export async function runCommand(app, name, arg) {
       break
     case 'model':
       if (arg) {
-        const m = findModel(arg)
+        // the detected ones count too: /model <id> after /connect works
+        const m = app.modelFind(arg) || findModel(arg)
         if (m) {
           store.provider = m.provider
           store.model = m.id
           chat.model = m.id
-          app.setStatus(`model ${modelLabel(m)}`, 'ok')
+          app.setStatus(`model ${m.provider}/${m.id}`, 'ok')
         } else {
           chat.system(`unknown model: ${arg} — use /model to see the list`)
         }
@@ -109,6 +113,23 @@ export async function runCommand(app, name, arg) {
         app.openModelPicker()
       }
       break
+    case 'connect':
+      app.openConnect()
+      break
+    case 'disconnect': {
+      // the one in use, or the first that has a key on this machine
+      const activo = providerById(store.provider)
+      const p =
+        (activo && apiKeyOf(activo.id) ? activo : null) ||
+        PROVIDERS.find((x) => apiKeyOf(x.id)) ||
+        providerById(arg.trim())
+      if (!p || !apiKeyOf(p.id)) {
+        chat.system('no provider connected — /connect connects one')
+        break
+      }
+      app.connectForget(p.id)
+      break
+    }
     case 'sessions':
       app.openSessionPicker()
       break
@@ -136,6 +157,7 @@ export function helpItems() {
     { label: 'CTRL+W', desc: 'close the current chat', shortcut: 'ctrl+w' },
     { label: 'CTRL+S', desc: 'session picker: open or close any chat', shortcut: 'ctrl+s' },
     { label: 'CTRL+D', desc: 'AI model picker', shortcut: 'ctrl+d' },
+    { label: 'CTRL+K', desc: 'connect a real AI provider (API key)', shortcut: 'ctrl+k' },
     { label: 'CTRL+C', desc: 'exit the application', shortcut: 'ctrl+c' },
     { label: 'ALT+1 … 9', desc: 'go to tab n (the digits alone write in the box)', shortcut: 'alt+numbers' },
     { label: '< >', desc: 'scroll the tab bar when they do not fit', shortcut: 'buttons' },

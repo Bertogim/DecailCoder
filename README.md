@@ -12,7 +12,8 @@ node bin/deca.js                 # start (the backend goes to the background)
 node bin/deca.js --theme=nord    # start with another theme
 node bin/deca.js --256           # for terminals without truecolor
 node bin/deca.js backend stop    # stop the background backend
-npm test                         # 131 TUI tests + 12 daemon tests
+node bin/deca.js                 # /connect: talk to a real model (NVIDIA)
+npm test                         # 139 TUI tests + 13 daemon tests
 node scripts/render-test.js --overlay=themes   # see one frame without a TTY
 ```
 
@@ -74,6 +75,7 @@ opens the picker and the mode one toggles `build`/`plan`.
 | `CTRL+W` | close the current chat |
 | `CTRL+S` | session picker (every chat) |
 | `CTRL+D` | AI model picker |
+| `CTRL+K` | connect a real AI provider (API key) |
 | `↑` `↓` | prompt history (or move the cursor through wrapped rows) |
 | `1…9` | they only write in the box: the digits always go to the chat |
 | `ALT+1…9` | go to tab n (it does not matter what you are typing) |
@@ -507,10 +509,63 @@ are already the whole API.
 `store.overlay` (the open dialog) is the only piece of UI state still living
 inside the store: moving it out of there is a later, independent step.
 
+## Talking to a real model (/connect)
+
+Everything above answers with the **simulated engine** (`src/ai/fake.js`), which
+needs no key and no network. `/connect` (`^k`) plugs a **real** provider in
+without touching anything else:
+
+```
+ ╭ connect a provider ─────────────────────────── 5 ╮
+ │  ❯ NVIDIA NIM             needs an API key       │
+ │    Google Gemini          coming soon            │
+ │    OpenRouter             coming soon            │
+ │    Groq                   coming soon            │
+ │    Together AI            coming soon            │
+ │   ↑↓ move   ⏎ connect   d disconnect   esc close │
+ ╰──────────────────────────────────────────────────╯
+```
+
+`⏎` (or a click) on **NVIDIA NIM** asks for its **API key** (masked while you
+type it, paste included):
+
+```
+ ╭ NVIDIA NIM api key ──────────────────────────────╮
+ │                                                 │
+ │  api key: ••••••••••••••••••••••••              │
+ │ get a key at build.nvidia.com — it is saved in… │
+ │   ⏎ connect   esc cancel                        │
+ ╰─────────────────────────────────────────────────╯
+```
+
+`⏎` **validates the key against the API itself** (asking it for its models: if
+it answers, it works) and, with that same answer, **detects the models the key
+can see**, which are then what the `/model` picker (`^d`) offers. The first
+detected model is selected and the footer starts showing `nvidia/<model>`:
+from then on every message goes over the network and the answer streams in,
+chunk by chunk, exactly like the simulated one. `esc` interrupts it.
+
+- a key that does not work is **not saved**: nothing is left behind
+- `d` over a connected provider (or `/disconnect`) forgets its key and goes
+  back to the local engine
+- the keys live in `~/.decail/keys.json` (`DECAIL_HOME` moves that folder), one
+  per machine and per provider. It is a plain file: there is no keychain in a
+  terminal. The daemon reads the same file, so a key typed in one frontend
+  works for the next one without traveling over the socket
+- with the backend in the background the turns keep running if the TUI goes
+  away, and the file is read again on every turn: no restart needed
+
+No tools yet: what travels is the history of the chat (system, assistant and
+user messages), and the answer comes back as text. `src/ai/engine.js` is the
+router that decides who answers (real provider with a key → the network; no
+key → the simulated engine), and `src/ai/providers.js` holds the catalog, the
+keys and the HTTP client: adding a provider is adding its URLs there.
+
 ## Plugging in a real model (the engine seam)
 
-`src/ai/fake.js` is the simulated engine, and the backend is the only one that
-calls it. A real harness just has to expose the same shape:
+`src/ai/fake.js` is the simulated engine and `src/ai/engine.js` the router the
+backend is built with by default (it answers with the simulated one until
+/connect brings a real one in). A harness of your own only needs the same shape:
 
 ```js
 { runTurn(chat, userText, ctx, token), Token }
@@ -554,11 +609,13 @@ src/ui/messages.js     history: markdown, tools, diffs, scroll
 src/ui/inputbox.js     input box and autocompletion popups
 src/ui/editor.js       multi-line text buffer with cursor
 src/ui/status.js       status line and bottom information bar
-src/ui/overlays.js     dialogs with scroll (themes, help, commands)
+src/ui/overlays.js     dialogs with scroll (themes, help, commands, providers)
 src/ui/toast.js        floating notice (copied / error)
 src/state/*            workspaces, chats, messages and observable store
 src/commands.js        slash commands of the terminal frontend
 src/ai/fake.js         simulated reply engine (streaming, tools, diffs)
+src/ai/engine.js       router: who answers each turn (real or simulated)
+src/ai/providers.js    provider catalog, API keys and the HTTP clients
 themes/                colors per element
 scripts/               tests and debugging
 ```

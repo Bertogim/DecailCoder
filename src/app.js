@@ -15,8 +15,8 @@ import { renderOverlay, moveOverlay, scrollOverlay } from './ui/overlays.js'
 import { Store, WORKSPACE_COLORS } from './state/store.js'
 import { TextBuffer } from './ui/editor.js'
 import { matchCommands, commands, runCommand, helpItems } from './commands.js'
-import { models, modelLabel } from './models.js'
 import { fileTree } from './ai/fake.js'
+import { PROVIDERS, providerById, apiKeyOf, saveApiKey, forgetApiKey, listModels } from './ai/providers.js'
 import { themes } from '../themes/index.js'
 import {
   ENTER_ALT, EXIT_ALT, HIDE_CURSOR, SHOW_CURSOR, MOUSE_ON, MOUSE_OFF, BRACKET_PASTE_ON, BRACKET_PASTE_OFF,
@@ -93,6 +93,10 @@ export class App {
     this.msgActionId = null
     // copy function (it can be replaced in tests)
     this.copier = copyToClipboard
+    // models detected on the connected providers (/connect asks the API for
+    // them): they feed the /model picker and travel nowhere, each frontend
+    // keeps its own copy
+    this.detectedModels = []
   }
 
   /** The backend's store (read it freely; the turns live on the other side) */
@@ -421,6 +425,7 @@ export class App {
         case 'w': return this.closeChat()
         case 's': return this.openSessionPicker()
         case 'd': return this.openModelPicker()
+        case 'k': return this.openConnect()
         case 'l': return this.clearChat()
         case 'up': return this.selectMessage(-1)
         case 'down': return this.selectMessage(1)
@@ -851,6 +856,9 @@ export class App {
           this.store.closeOverlay()
         } else if (ov.type === 'cd') {
           this.cdEnter(ov.index)
+        } else if (ov.type === 'connect') {
+          this.connectPick((ov.items || [])[ov.index])
+          return
         } else if (ov.type === 'msg-actions') {
           this.msgActionRun((ov.items || [])[ov.index])
         }
@@ -1340,26 +1348,222 @@ export class App {
     this.render()
   }
 
+  /**
+   * The models the /model picker shows: the ones DETECTED on the connected
+   * providers (the API says which ones the key can see) plus the local
+   * simulated engine, which needs no key.
+   */
+  modelItems() {
+    const detected = this.detectedModels.map((m) => ({ ...m }))
+    const local = { provider: 'decail', id: 'decail-1', desc: 'local test engine (no key)' }
+    if (!detected.some((m) => m.id === local.id)) detected.unshift(local)
+    return detected
+  }
+
+  /** Finds a model by its "provider/id" label or just by id */
+  modelFind(name) {
+    const q = String(name || '').trim().toLowerCase()
+    if (!q) return null
+    const list = this.modelItems()
+    return (
+      list.find((m) => `${m.provider}/${m.id}`.toLowerCase() === q) ||
+      list.find((m) => m.id.toLowerCase() === q) ||
+      null
+    )
+  }
+
   /** Model picker (^D) */
   openModelPicker() {
+    // a key saved on disk (no /connect in this frontend yet): its models are
+    // detected in the background while the picker opens
+    this.detectModels()
     this.modelBefore = { provider: this.store.provider, model: this.store.model }
+    const list = this.modelItems()
     const actual = `${this.store.provider}/${this.store.model}`
     this.store.openOverlay({
       type: 'models',
       minWidth: 56,
-      index: Math.max(0, models.findIndex((m) => modelLabel(m) === actual)),
+      index: Math.max(0, list.findIndex((m) => `${m.provider}/${m.id}` === actual)),
       scrollTop: 0,
-      items: models.map((m) => ({ label: modelLabel(m), desc: m.desc })),
+      // the label is the id the API uses; the row says WHO serves it (the local
+      // engine says what it is: its name already carries the "provider")
+      items: list.map((m) => ({
+        label: m.id,
+        desc:
+          m.provider === 'decail'
+            ? m.desc
+            : (providerById(m.provider)?.name || m.provider) + (m.desc ? ` · ${m.desc}` : ''),
+        provider: m.provider,
+        id: m.id,
+      })),
     })
   }
 
-  /** Applies a model (preview or choice) */
-  previewModel(name) {
-    const m = models.find((x) => modelLabel(x) === name)
+  /** Applies a model (preview or choice): the item, or its id by name */
+  previewModel(model) {
+    const m = typeof model === 'string' ? this.modelFind(model) : model
     if (!m) return
     this.store.provider = m.provider
     this.store.model = m.id
-    this.setStatus(`model ${name}`, 'info')
+    this.setStatus(`model ${m.provider}/${m.id}`, 'info')
+  }
+
+  // ------------------------------------------------------------------ /connect
+
+  /** Menu of providers (/connect): every row is one provider of the catalog */
+  openConnect() {
+    this.store.openOverlay(this.connectOverlay(0))
+    // with a key already saved (another day, another frontend) its models are
+    // detected on the spot: the menu shows how many there are
+    this.detectModels()
+  }
+
+  /**
+   * Asks every provider that has a key for its models, without asking twice.
+   * The list arrives later: the open menu and the picker refresh with it.
+   */
+  async detectModels() {
+    if (this._detectando) return
+    const pendientes = PROVIDERS.filter(
+      (p) => p.ready && apiKeyOf(p.id) && !this.detectedModels.some((m) => m.provider === p.id),
+    )
+    if (!pendientes.length) return
+    this._detectando = true
+    try {
+      for (const p of pendientes) {
+        // a dead key (or no network) only leaves the count where it was
+        const found = await listModels(p.id, apiKeyOf(p.id)).catch(() => [])
+        this.detectedModels = [...this.detectedModels.filter((m) => m.provider !== p.id), ...found]
+      }
+    } finally {
+      this._detectando = false
+    }
+    if (this.store.overlay?.type === 'connect') {
+      this.store.openOverlay(this.connectOverlay(this.store.overlay.index))
+    }
+    this.scheduleRender()
+  }
+
+  /** Builds the provider menu (the state of each one is read from the keys) */
+  connectOverlay(index = 0) {
+    const items = PROVIDERS.map((p) => {
+      const key = apiKeyOf(p.id)
+      const found = this.detectedModels.filter((m) => m.provider === p.id)
+      const desc = !p.ready
+        ? 'coming soon'
+        : key
+          ? `connected · ${found.length} models`
+          : 'needs an API key'
+      return {
+        id: p.id,
+        label: p.name,
+        desc,
+        // a ✓ marks the connected ones, on the right of the row
+        shortcut: key ? '✓' : '',
+        ready: p.ready,
+      }
+    })
+    return { type: 'connect', minWidth: 54, index, scrollTop: 0, items }
+  }
+
+  /** ⏎ (or a click) on a row of the provider menu */
+  connectPick(item) {
+    if (!item) return
+    if (!item.ready) {
+      this.showToast(`${item.label}: coming soon`, 'warn')
+      return
+    }
+    // already connected: go straight to choosing one of its models
+    if (apiKeyOf(item.id)) {
+      this.openModelPicker()
+      return
+    }
+    const p = providerById(item.id)
+    // paste the API key: it is masked, and the API validates it on ⏎
+    this.store.openOverlay({
+      type: 'connect-key',
+      title: p.name,
+      hint: `get a key at ${p.desc} — it is saved in ~/.decail/keys.json`,
+      providerId: p.id,
+      index: 0,
+      items: [],
+      input: new TextBuffer(''),
+    })
+    this.setStatus(`paste the API key of ${p.name}`, 'info')
+  }
+
+  /** ⏎ in the key prompt: save it, validate it and list its models */
+  async connectSave(providerId, key) {
+    const p = providerById(providerId)
+    if (!p || !p.ready) return
+    const clean = String(key || '').trim()
+    if (!clean) {
+      this.showToast('paste an API key', 'warn')
+      return
+    }
+    saveApiKey(providerId, clean)
+    this.store.closeOverlay()
+    this.setStatus(`validating the key of ${p.name}…`, 'run')
+    try {
+      // the key is validated by asking the API itself for its models: if it
+      // answers, it works, and the list comes back in the same trip
+      const found = await listModels(providerId, clean)
+      this.detectedModels = [...this.detectedModels.filter((m) => m.provider !== providerId), ...found]
+      if (!found.length) {
+        // the key works but sees nothing: nothing to switch to
+        this.showToast(`${p.name} connected — it sees no models`, 'warn')
+        this.setStatus(`${p.name}: no models`, 'warn')
+        return
+      }
+      this.store.provider = providerId
+      this.store.model = found[0].id
+      this.showToast(`${p.name} connected — ${found.length} models`, 'ok')
+      this.setStatus(`${p.name}: ${found.length} models`, 'ok')
+      // connected: the next thing is choosing which model answers
+      this.openModelPicker()
+    } catch (err) {
+      // a key that does not work is not saved: without it, nothing is left behind
+      forgetApiKey(providerId)
+      this.showToast(`the key did not work: ${err.message}`, 'err')
+      this.setStatus('invalid API key', 'err')
+    }
+  }
+
+  /** d on a connected provider (or on its row of the menu): forget its key */
+  connectForget(providerId) {
+    const p = providerById(providerId)
+    if (!p || !apiKeyOf(providerId)) return
+    forgetApiKey(providerId)
+    this.detectedModels = this.detectedModels.filter((m) => m.provider !== providerId)
+    // back to the local engine: no key, no network
+    this.store.provider = 'decail'
+    this.store.model = 'decail-1'
+    this.showToast(`${p.name} disconnected`, 'ok')
+    this.setStatus(`${p.name} disconnected`, 'ok')
+    this.store.openOverlay(this.connectOverlay())
+    this.scheduleRender()
+  }
+
+  /** Everything typed in the API key prompt goes into the key (paste included) */
+  onConnectKey(ev) {
+    const ov = this.store.overlay
+    const input = ov.input
+    if (ev.name === 'escape') {
+      this.store.closeOverlay()
+      return
+    }
+    if (ev.name === 'enter') {
+      void this.connectSave(ov.providerId, input.value)
+      return
+    }
+    if (ev.name === 'backspace') input.backspace()
+    else if (ev.name === 'delete') input.del()
+    else if (ev.name === 'left') input.moveLeft()
+    else if (ev.name === 'right') input.moveRight()
+    else if (ev.name === 'home') input.home()
+    else if (ev.name === 'end') input.end()
+    else if (ev.text) input.insert(ev.text.replace(/[\r\n]/g, ''))
+    this.scheduleRender()
   }
 
   /** Workspace picker (/workspace, CTRL+SHIFT+←→ switches) */
@@ -1576,7 +1780,7 @@ export class App {
     const ov = this.store.overlay
     if (!ov || ov.type !== 'models') return
     const item = (ov.items || [])[index]
-    if (item && item.label) this.previewModel(item.label)
+    if (item && item.label) this.previewModel(item)
   }
 
   onOverlayKey(ev) {
@@ -1586,6 +1790,8 @@ export class App {
     if (ev.name === 'enter' && (ev.alt || ev.shift || ev.ctrl)) return
     // renaming a workspace: everything you type goes into its name
     if (ov.type === 'ws-rename') return this.onRenameKey(ev)
+    // pasting the API key of a provider: everything typed goes into the key
+    if (ov.type === 'connect-key') return this.onConnectKey(ev)
     // ⇥ in the folder browser: always chooses the folder the browser is on
     // (walking with ⏎ or with the arrows comes first: this is "this one")
     if (ov.type === 'cd' && ev.name === 'tab') {
@@ -1633,6 +1839,10 @@ export class App {
     if (ov.type === 'sessions' && (ev.name === 'x' || ev.text === 'x')) {
       this.sessionClose(items[ov.index])
       return
+    }
+    // in the provider menu: ⏎ connects (or opens its models), d forgets the key
+    if (ov.type === 'connect') {
+      if (ev.name === 'd' || ev.text === 'd') return this.connectForget(items[ov.index]?.id)
     }
     // in the workspace picker: r rename · c color · p path · x close the selected one
     if (ov.type === 'workspaces') {
@@ -1689,7 +1899,7 @@ export class App {
         }
         if (ov.type === 'models') {
           const item = items[ov.index]
-          if (item) this.previewModel(item.label)
+          if (item) this.previewModel(item)
           this.store.closeOverlay()
           return
         }
@@ -1711,6 +1921,10 @@ export class App {
           if (item && item.nuevo) return this.openWorkspacePath()
           this.workspaceOpen(item)
           this.store.closeOverlay()
+          return
+        }
+        if (ov.type === 'connect') {
+          this.connectPick(items[ov.index])
           return
         }
         if (ov.type === 'msg-actions') {

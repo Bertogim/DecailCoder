@@ -15,19 +15,23 @@
 // from the other side of an HTTP/websocket transport. Nothing here imports
 // the terminal: that is the whole point of the split.
 //
-// The ENGINE (src/ai/fake.js today, a real harness tomorrow) is the only
-// piece that answers: the backend hands it a chat, the user text and a ctx,
-// and it streams into the chat calling ctx.emit() after every chunk. That
-// seam is the `engine` option of the constructor.
+// The ENGINE is the only piece that answers: the backend hands it a chat, the
+// user text and a ctx, and it streams into the chat calling ctx.emit() after
+// every chunk. The default engine is the ROUTER (src/ai/engine.js): it looks at
+// the state and answers with a real provider (/connect, with its API key) when
+// there is one, and with the simulated engine when there is not. That seam is
+// the `engine` option of the constructor: a harness plugged in by hand keeps
+// working exactly the same.
 // ---------------------------------------------------------------------------
 
 import { Store } from '../state/store.js'
 import { textPart, toolPart } from '../state/chat.js'
 import { truncate } from '../core/text.js'
 import { runTurn, Token, seedWelcome, seedDemo } from '../ai/fake.js'
+import { routerEngine } from '../ai/engine.js'
 
-/** Default engine: the simulated one. A real harness only needs the same shape. */
-const fakeEngine = { runTurn, Token }
+/** The simulated engine, on its own (a frontend may inject it by hand) */
+export const fakeEngine = { runTurn, Token }
 
 export class Backend {
   /**
@@ -35,9 +39,11 @@ export class Backend {
    * @param {object}   opts.engine  { runTurn(chat, text, ctx, token), Token }
    * @param {Store}    opts.store   injected store (a new one by default)
    */
-  constructor({ engine = fakeEngine, store = null } = {}) {
+  constructor({ engine = null, store = null } = {}) {
     this.store = store || new Store()
-    this.engine = engine
+    // by default: the router, which reads the store of THIS backend (the one
+    // the daemon owns when the turns run in another process)
+    this.engine = engine || routerEngine({ getStore: () => this.store })
     this.listeners = new Set()
 
     // pending messages: {text, kind:'hint'|'queued', chatId, at}
