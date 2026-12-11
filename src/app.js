@@ -913,47 +913,72 @@ export class App {
       if (zone) {
         const ov = this.store.overlay
         ov.index = zone.index
+        // a dialog only closes when the row says so: entering a folder keeps
+        // the browser open, and a click on a row that does nothing (help)
+        // does not close it either
         if (ov.type === 'themes') {
           this.previewThemeAt(ov.index)
           this.store.closeOverlay()
           this.setStatus(`theme ${this.store.theme.name}`, 'ok')
-        } else if (ov.type === 'ws-colors') {
+          return
+        }
+        if (ov.type === 'ws-colors') {
           this.wsApplyColor(ov.wsId, (ov.items || [])[ov.index].color)
           return
-        } else if (ov.type === 'ws-actions') {
+        }
+        if (ov.type === 'ws-actions') {
           this.wsActionRun((ov.items || [])[ov.index])
           return
-        } else if (ov.type === 'models') {
+        }
+        if (ov.type === 'models') {
           const item = (ov.items || [])[ov.index]
           if (item && item.nuevo) return this.openConnect()
           this.previewModelAt(ov.index)
           this.store.closeOverlay()
-        } else if (ov.type === 'chats') {
+          return
+        }
+        if (ov.type === 'chats') {
           const item = (ov.items || [])[ov.index]
           if (item) this.store.activate(this.store.activeChats.findIndex((c) => c.id === item.chatId))
           this.store.closeOverlay()
-        } else if (ov.type === 'sessions') {
+          return
+        }
+        if (ov.type === 'sessions') {
           this.sessionOpen((ov.items || [])[ov.index])
           this.store.closeOverlay()
-        } else if (ov.type === 'workspaces') {
+          return
+        }
+        if (ov.type === 'workspaces') {
           const item = (ov.items || [])[ov.index]
           if (item && item.nuevo) return this.openWorkspacePath()
           this.workspaceOpen(item)
           this.store.closeOverlay()
-        } else if (ov.type === 'cd') {
-          this.cdEnter(ov.index)
-        } else if (ov.type === 'connect') {
+          return
+        }
+        if (ov.type === 'cd') {
+          this.cdEnter(ov.index) // entering a folder walks, it does not close
+          return
+        }
+        if (ov.type === 'connect') {
           this.connectPick((ov.items || [])[ov.index])
           return
-        } else if (ov.type === 'agents') {
+        }
+        if (ov.type === 'agents') {
           this.agentPick((ov.items || [])[ov.index])
           return
-        } else if (ov.type === 'msg-actions') {
-          this.msgActionRun((ov.items || [])[ov.index])
         }
-        this.store.closeOverlay()
+        if (ov.type === 'msg-actions') {
+          this.msgActionRun((ov.items || [])[ov.index])
+          this.store.closeOverlay()
+          return
+        }
+        // any other dialog (help, for instance): the click does nothing
         return
       }
+      // a click INSIDE the box that is not a row (the title, the border, the
+      // space under the rows) does nothing either: only what is OUTSIDE closes
+      const r = ov.rect
+      if (r && ev.x >= r.x && ev.x < r.x + r.w && ev.y >= r.y && ev.y < r.y + r.h) return
       // a click outside the dialog closes it, as esc would
       this.overlayCancel()
       return

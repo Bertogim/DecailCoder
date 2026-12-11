@@ -231,7 +231,6 @@ function renderUserMessage(msg, t, width, glow = 0) {
   const inner = Math.max(8, width)
   const bodyW = inner - 4
   const text = msg.parts.map((p) => p.text).join('\n')
-  const lines = mdBlocks(text, t, bodyW, { fg: t.msgUser.fg }, 0)
   const title = t.glyphs.user
   const time = fmtTime(msg.time)
 
@@ -240,6 +239,9 @@ function renderUserMessage(msg, t, width, glow = 0) {
     glow >= 2 ? mixHex(t.msgUser.bg, '#ffffff', 0.14) : glow === 1 ? mixHex(t.msgUser.bg, '#ffffff', 0.07) : t.msgUser.bg
   const boxBorder =
     glow >= 2 ? lighten(t.msgUser.border, 0.55) : glow === 1 ? lighten(t.msgUser.border, 0.3) : t.msgUser.border
+
+  // the body carries the background of the box: the glow reaches it too
+  const lines = mdBlocks(text, t, bodyW, { fg: t.msgUser.fg, bg: boxBg }, 0)
 
   // Each line also carries what the CLIPBOARD gets: the box is decoration,
   // so copying a selection that crosses an own message must not bring the

@@ -1145,6 +1145,27 @@ await okAsync('the wheel over the box of a dialog scrolls it, it never closes', 
   app.destroy()
 })
 
+await okAsync('the text behind a dialog dims with everything else (it never shines)', async () => {
+  // a style without a background means "whatever is painted behind": the cell
+  // inherits it, so the scrim darkens it too. Without that, the text kept the
+  // background of the app over the dimmed screen: it looked highlighted
+  const app = makeApp()
+  await app.start()
+  await waitFor(() => app.store.active.messages.length >= 3, 3000)
+  app.render()
+  const celda = app.screen.cells[4][10]
+  const bgAntes = celda.key.split('|')[1]
+  assert.ok(bgAntes, 'the text carries the background of the app')
+  await type(app, '\x07') // ctrl+g -> themes (a dialog over the history)
+  app.render()
+  const despues = app.screen.cells[4][10]
+  assert.notEqual(despues.key.split('|')[1], bgAntes, 'the background dims too')
+  // and the dialog itself is the only bright thing: its background is its own
+  const r = app.store.overlay.rect
+  assert.equal(app.screen.cells[r.y + 2][r.x + 2].key.split('|')[1], app.store.theme.palette.bg)
+  app.destroy()
+})
+
 await okAsync('the wheel over the dimmed background closes the dialog (like esc)', async () => {
   const app = makeApp()
   await app.start()
@@ -2084,17 +2105,33 @@ ok('a style always starts from a clean slate (the bold does not leak)', () => {
   assert.ok(!/;1m$/.test(plain), 'nor does it turn it on')
 })
 
+/** A data folder of its own, so the vault of the machine does not interfere */
+function enCarpetaDePrueba() {
+  const dir = path.join(tmpdir(), `decail-ui-test-${process.pid}-${Math.random().toString(36).slice(2)}`)
+  const antes = process.env.DECAIL_HOME
+  process.env.DECAIL_HOME = dir
+  return () => {
+    try { rmSync(dir, { recursive: true, force: true }) } catch { /* new */ }
+    if (antes === undefined) delete process.env.DECAIL_HOME
+    else process.env.DECAIL_HOME = antes
+  }
+}
+
 await okAsync('the hint of the api key prompt is never cut (it wraps)', async () => {
+  const salir = enCarpetaDePrueba()
   const app = makeApp(90)
   await app.start()
   app.openConnect()
   app.connectPick(app.store.overlay.items[0])
   app.render()
-  const filas = app.screen.toPlain().join('\n')
-  // before, it was one truncated row: "get a key at build.nvidia.com — it is…"
-  assert.ok(filas.includes('get a key at build.nvidia.com'), `the beginning: ${JSON.stringify(filas)}`)
-  assert.ok(filas.includes('keys.vault'), `and where it is saved: ${JSON.stringify(filas)}`)
+  // the whole hint is there, wrapped over the rows of the box (a long path
+  // breaks by characters, so it is read without the spaces and the box)
+  const r = app.store.overlay.rect
+  const caja = app.screen.toPlain().slice(r.y, r.y + r.h).join('').replace(/[\s│╭╮╰╯]/g, '')
+  assert.ok(caja.includes('getakeyatbuild.nvidia.com'), `the beginning: ${JSON.stringify(caja)}`)
+  assert.ok(caja.includes('keys.vault'), `and where it is saved: ${JSON.stringify(caja)}`)
   app.destroy()
+  salir()
 })
 
 await okAsync('the descriptions of the rows wrap instead of being cut', async () => {
@@ -2113,6 +2150,7 @@ await okAsync('the descriptions of the rows wrap instead of being cut', async ()
 })
 
 await okAsync('the prompt paints in the colors of the theme (cursor included)', async () => {
+  const salir = enCarpetaDePrueba()
   const app = makeApp(90)
   await app.start()
   app.openConnect()
@@ -2135,6 +2173,7 @@ await okAsync('the prompt paints in the colors of the theme (cursor included)', 
   assert.equal(cursor.split('|')[0], p.selected, `cursor fg: ${cursor}`)
   assert.equal(cursor.split('|')[1], p.selectedBg, `cursor bg: ${cursor}`)
   app.destroy()
+  salir()
 })
 
 // ---------------------------------------------------------------------------

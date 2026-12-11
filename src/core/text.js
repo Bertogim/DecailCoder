@@ -43,7 +43,8 @@ export function truncate(str, maxWidth, ellipsis = '…') {
  * Wraps keeping the spaces of the original: the separators between words are
  * NOT normalized (the hints of the dialogs breathe with their double spaces),
  * unlike wrapWords. The spaces at the edges of the text (and at a break) are
- * dropped: the drawing puts its own margins.
+ * dropped: the drawing puts its own margins. A word that does not fit in a
+ * line by itself (a path, a key) breaks by characters, as wrapWords does.
  */
 export function wrapKeep(str, maxWidth) {
   const w = Math.max(1, maxWidth)
@@ -52,6 +53,20 @@ export function wrapKeep(str, maxWidth) {
   // each token carries the spaces that follow it, so nothing is normalized
   for (const tok of String(str).match(/\S+\s*/g) || []) {
     const word = tok.trimEnd()
+    if (strWidth(word) > w) {
+      if (line) {
+        out.push(line.trimEnd())
+        line = ''
+      }
+      let resto = word
+      while (strWidth(resto) > w) {
+        const trozo = sliceByWidth(resto, w)
+        out.push(trozo)
+        resto = resto.slice(trozo.length)
+      }
+      line = resto + ' '
+      continue
+    }
     if (line && strWidth(line) + strWidth(word) > w) {
       out.push(line.trimEnd())
       line = word + ' '

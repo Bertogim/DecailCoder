@@ -269,8 +269,8 @@ function renderRename(screen, t, overlay, width, height) {
   const boxW = Math.min(width - 4, Math.max(44, 48))
   const bx = Math.max(0, Math.floor((width - boxW) / 2))
 
-  // the value line + the hint, which WRAPS: nothing is left unsaid
-  const hintLines = key ? wrapTo(overlay.hint || 'paste the key and press enter', boxW - 4, 3) : []
+  // the value line + the hint, which WRAPS (a long path breaks by characters)
+  const hintLines = key ? wrapTo(overlay.hint || 'paste the key and press enter', boxW - 4, 4) : []
   const boxH = 5 + hintLines.length
   const by = Math.max(1, Math.floor((height - boxH) / 2))
   const border = { fg: p.border, bg: p.bg }

@@ -51,6 +51,10 @@ export class Screen {
     this.prev = null  // row -> string generated last time
     this.frames = 0
     this.pending = []
+    // the background the screen was cleared with: what a style without one
+    // paints over (SGR is additive: a chunk that only sets its color would
+    // otherwise reset the background to the one of the terminal)
+    this._fondo = ''
   }
 
   /** Starts a new frame. Creates/resizes the buffer when needed. */
@@ -71,22 +75,37 @@ export class Screen {
     this.pending = []
   }
 
+  /**
+   * The background that is already painted at that point: the cell to the
+   * left, or the one the screen was cleared with. A style without a
+   * background means "whatever is behind", and that is decided here.
+   */
+  bgHeredado(x, y) {
+    if (x > 0 && this.cells[y]) {
+      const left = this.cells[y][x - 1]
+      const bg = left?.key ? left.key.split('|')[1] : ''
+      if (bg) return bg
+    }
+    return this._fondo
+  }
+
   /** Writes a styled character into a cell. Returns the consumed width. */
   put(x, y, ch, style) {
     if (y < 0 || y >= this.height || x < 0 || x >= this.width) return 0
     const cw = charWidth(ch.codePointAt(0))
     if (x + cw > this.width) {
-      this.cells[y][x] = { ch: ' ', key: keyOf(style) }
+      this.cells[y][x] = { ch: ' ', key: keyOf(style, this, x, y) }
       return 1
     }
-    this.cells[y][x] = { ch, key: keyOf(style) }
-    if (cw === 2) this.cells[y][x + 1] = { ch: '', key: keyOf(style) }
+    const key = keyOf(style, this, x, y)
+    this.cells[y][x] = { ch, key }
+    if (cw === 2) this.cells[y][x + 1] = { ch: '', key }
     return cw
   }
 
   /** Fills a rectangle with spaces of the given style (background included) */
   fill(x, y, w, h, style) {
-    const key = keyOf(style)
+    const key = keyOf(style, this, x, y)
     for (let row = y; row < y + h; row++) {
       if (row < 0 || row >= this.height) continue
       for (let col = x; col < x + w; col++) {
@@ -98,6 +117,8 @@ export class Screen {
 
   /** Fills the WHOLE screen with the base style (global background) */
   clear(style) {
+    // the screen remembers its background: text without one paints over it
+    this._fondo = style?.bg || ''
     this.fill(0, 0, this.width, this.height, style)
   }
 
@@ -218,7 +239,17 @@ export class Screen {
   }
 }
 
-function keyOf(style) {
+/**
+ * The key of a cell. A style WITHOUT a background does not mean "the one of
+ * the terminal": it means "whatever is painted behind", and that is what
+ * `bgHeredado` answers. Without it, the reset that every SGR carries now
+ * (see styleToSgr) would leave the text on the background of the terminal
+ * (lighter, or of another color), and the scrim of the dialogs could not dim
+ * it either: the text stayed "highlighted" over the dimmed background.
+ */
+function keyOf(style, screen, x, y) {
   if (!style) return ''
-  return styleKey(style)
+  const bg = style.bg || (screen ? screen.bgHeredado(x, y) : '')
+  if (bg === style.bg) return styleKey(style)
+  return styleKey({ ...style, bg })
 }
