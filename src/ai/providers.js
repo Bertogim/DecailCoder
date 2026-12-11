@@ -14,10 +14,11 @@
 // works for every other one without anything traveling over the socket.
 // ---------------------------------------------------------------------------
 
-import { readFileSync, writeFileSync, rmSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 import { Vault } from '../backend/db.js'
+import { dataDir } from '../state/paths.js'
 
 /**
  * The providers of the menu. `ready: false` ones are announced but not
@@ -96,8 +97,20 @@ export function connectedProviderIds() {
 // --- the old plain file (only to move it to the vault, once) ---------------
 
 function legacyKeysFile() {
-  const dir = process.env.DECAIL_HOME || path.join(homedir() || tmpdir(), '.decail')
-  return path.join(dir, 'keys.json')
+  // the data folder first (the whole old folder may have moved here), and the
+  // old location of before, for whoever never moved it
+  try {
+    const enCarpeta = legacyKeysEn(dataDir())
+    if (enCarpeta) return enCarpeta
+  } catch {
+    /* the folder may not exist yet */
+  }
+  return path.join(homedir() || tmpdir(), '.decail', 'keys.json')
+}
+
+function legacyKeysEn(dir) {
+  const file = path.join(dir, 'keys.json')
+  return existsSync(file) ? file : null
 }
 
 let legacyMarca = null

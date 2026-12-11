@@ -12,7 +12,7 @@ import {
 } from 'node:fs'
 import { Db, Vault, SCHEMA, applyEvent } from '../src/backend/db.js'
 import { Backend } from '../src/backend/index.js'
-import { dataDir, dataPaths } from '../src/state/paths.js'
+import { dataDir, dataPaths, APP_DIR } from '../src/state/paths.js'
 import { ensureConfig, configPath } from '../src/state/config.js'
 import { saveApiKey, apiKeyOf, forgetApiKey } from '../src/ai/providers.js'
 
@@ -51,11 +51,8 @@ await ok('the data folder is the one of the operating system', () => {
   const dir = dataDir()
   const esperado =
     process.platform === 'darwin'
-      ? path.join(process.env.HOME, 'Library', 'Application Support', 'decail')
-      : path.join(
-          process.env.XDG_DATA_HOME || path.join(process.env.HOME, '.local', 'share'),
-          'decail',
-        )
+      ? path.join(process.env.HOME, 'Library', 'Application Support', APP_DIR)
+      : path.join(process.env.XDG_DATA_HOME || path.join(process.env.HOME, '.local', 'share'), APP_DIR)
   assert.equal(dir, esperado, `${dir}`)
 })
 
@@ -67,6 +64,31 @@ await ok('DECAIL_HOME overrides it (and everything lives there)', () => {
   assert.equal(p.state, path.join(dir, 'state.json'))
   assert.equal(p.vault, path.join(dir, 'keys.vault'))
   assert.equal(p.socket, path.join(dir, 'decail.sock'), 'the socket sits next to the database')
+})
+
+await ok('what was in the old folder moves ONCE to the new one', () => {
+  // a "home" of its own with the old folder inside, with data of a previous life
+  const home = path.join(tmpdir(), `decail-mudanza-${process.pid}-${++n}`)
+  rmSync(home, { recursive: true, force: true })
+  mkdirSync(path.join(home, '.local', 'share', 'decail'), { recursive: true })
+  writeFileSync(path.join(home, '.local', 'share', 'decail', 'state.json'), '{"v":1,"chats":[]}')
+  const viejoHome = process.env.HOME
+  process.env.HOME = home
+  delete process.env.XDG_DATA_HOME
+  delete process.env.DECAIL_HOME
+  try {
+    const dir = dataDir()
+    assert.equal(dir, path.join(home, '.local', 'share', APP_DIR), 'the new name')
+    assert.equal(
+      JSON.parse(readFileSync(path.join(dir, 'state.json'), 'utf8')).v, 1,
+      'and what was in the old one came with it',
+    )
+    assert.equal(existsSync(path.join(home, '.local', 'share', 'decail')), false, 'the old one is gone')
+  } finally {
+    if (viejoHome === undefined) delete process.env.HOME
+    else process.env.HOME = viejoHome
+    rmSync(home, { recursive: true, force: true })
+  }
 })
 
 console.log('\ndb: the vault of the API keys')

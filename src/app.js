@@ -28,6 +28,7 @@ import { copyToClipboard } from './core/clipboard.js'
 import { renderToasts } from './ui/toast.js'
 import { Backend } from './backend/index.js'
 import { listDirs, parentDir, shortPath, toAbsDir, isDir, baseName } from './state/fsdir.js'
+import { dataPaths } from './state/paths.js'
 
 /** Chips of the bottom bar (clickable: model picker / mode toggle) */
 const CHIPS = ['model', 'mode']
@@ -1545,7 +1546,7 @@ export class App {
     this.store.openOverlay({
       type: 'connect-key',
       title: p.name,
-      hint: `get a key at ${p.desc} — it is saved in ~/.decail/keys.json`,
+      hint: `get a key at ${p.desc} — it is saved encrypted in ${shortPath(dataPaths().vault)}`,
       providerId: p.id,
       index: 0,
       items: [],

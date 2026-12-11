@@ -2091,7 +2091,7 @@ await okAsync('the hint of the api key prompt is never cut (it wraps)', async ()
   const filas = app.screen.toPlain().join('\n')
   // before, it was one truncated row: "get a key at build.nvidia.com — it is…"
   assert.ok(filas.includes('get a key at build.nvidia.com'), `the beginning: ${JSON.stringify(filas)}`)
-  assert.ok(filas.includes('~/.decail/keys.json'), `and the end, wrapped: ${JSON.stringify(filas)}`)
+  assert.ok(filas.includes('keys.vault'), `and where it is saved: ${JSON.stringify(filas)}`)
   app.destroy()
 })
 

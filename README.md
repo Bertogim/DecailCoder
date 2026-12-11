@@ -570,9 +570,9 @@ in the folder the **operating system** gives to applications, so it survives
 reinstalls and it backs up with the rest of your data:
 
 ```
-Linux    ~/.local/share/decail          ($XDG_DATA_HOME moves it)
-macOS    ~/Library/Application Support/decail
-Windows  %APPDATA%\decail
+Linux    ~/.local/share/DecailCode          ($XDG_DATA_HOME moves it)
+macOS    ~/Library/Application Support/DecailCode
+Windows  %APPDATA%\DecailCode
 ```
 
 `DECAIL_HOME=<folder>` overrides it (tests, or whoever wants it elsewhere).
@@ -691,7 +691,7 @@ scripts/               tests and debugging
 
 - No npm dependencies. Just Node ≥ 18.
 - The data (chats, keys, socket) lives in the folder of the system
-  (`~/.local/share/decail` on Linux), not in the repo: `DECAIL_HOME` moves it.
+  (`~/.local/share/DecailCode` on Linux), not in the repo: `DECAIL_HOME` moves it.
 - The render is by diff: when nothing changes, nothing is written to the terminal.
 - When the terminal measures less than 40×12, it says so instead of breaking.
 - `⇧⏎` works by enabling the keyboard protocol on startup
