@@ -88,8 +88,9 @@ opens the picker and the mode one toggles `build`/`plan`.
 | `CTRL+C` (or `^q`) | exit |
 | move the mouse | over a tab: it lightens · over an own message: it glows |
 | move the mouse | over a button (chips, `<` `>` `+`, `⧉` `✓` `✗`, tabs): it is marked as selected |
-| move the mouse | over a row of a dialog: it is selected, as with the arrows (the theme and model pickers preview it) |
+| move the mouse | over a row of a dialog (or of the autocomplete popup): it is selected, as with the arrows (the theme and model pickers preview it) |
 | hold | any button down: it glows while held (release = click) |
+| click outside | of a dialog: it closes (as `esc`, the preview comes back) |
 | click | on the top tab |
 | click | on the workspace name (top left): workspace picker |
 | right click | on a workspace of the `/workspace` picker: rename · color · close menu |
@@ -250,7 +251,9 @@ new messages. It can be **clicked** to jump and **dragged** to move.
 `/help` opens a dialog with **scroll** when the list does not fit on screen.
 
 In the dialogs (`^g`, `/help`, `/cd`) `↑↓`, `⇞⇟` and the wheel move the list,
-and **the rows are clickable** with the mouse.
+and **the rows are clickable** with the mouse: passing over one also selects
+it (the theme and model pickers preview it, like the arrows). A dialog is
+**modal**: everything behind it goes dark and a click outside closes it.
 
 ### `/cd` — folder browser
 

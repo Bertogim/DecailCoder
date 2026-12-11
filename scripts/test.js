@@ -371,6 +371,36 @@ await okAsync('file autocompletion with @', async () => {
   app.destroy()
 })
 
+await okAsync('the popup selects the row under the mouse (and it is drawn selected)', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/w')
+  assert.equal(app.popup.kind, 'commands')
+  assert.ok(app.popup.items.length >= 2, 'there must be more than one row')
+  app.render()
+  const rows = app.popupZones
+  assert.equal(app.popup.index, 0, 'it starts on the first one')
+  // passing the mouse over the second row: it is selected
+  await type(app, `\x1b[<35;${rows[1].x + 4};${rows[1].y + 1}M`)
+  assert.equal(app.popup.index, 1, 'the row under the mouse is selected')
+  app.render()
+  assert.notEqual(
+    app.screen.cells[rows[1].y][rows[1].x + 4].key,
+    app.screen.cells[rows[0].y][rows[0].x + 4].key,
+    'the hovered row is drawn as selected',
+  )
+  // and the same with the file popup (@)
+  await type(app, '\x1b')
+  app.buffer.value = 'mira @src'
+  app.updatePopup()
+  app.render()
+  const frows = app.popupZones
+  assert.ok(frows.length >= 2)
+  await type(app, `\x1b[<35;${frows[1].x + 4};${frows[1].y + 1}M`)
+  assert.equal(app.popup.index, 1, 'the file under the mouse is selected too')
+  app.destroy()
+})
+
 await okAsync('history with the up arrow', async () => {
   const app = makeApp()
   await app.start()
@@ -1858,6 +1888,36 @@ await okAsync('hovering a row of a dialog selects it (and previews, like the arr
   assert.notEqual(app.store.theme.name, before, 'hovering previews the theme')
   await type(app, '\x1b')
   assert.equal(app.store.theme.name, before, 'esc leaves the one there was before')
+  app.destroy()
+})
+
+await okAsync('a dialog dims everything behind it and a click outside closes it', async () => {
+  const app = makeApp()
+  await app.start()
+  const statusY = app.currentLayout().status.y
+  const bgOf = () => app.screen.cells[statusY][10].key.split('|')[1]
+  const antes = bgOf()
+  await type(app, '/workspace\r')
+  app.render()
+  assert.notEqual(bgOf(), antes, 'the background behind the dialog goes dark')
+  // and the letters too (the same cell carries both in the style key)
+  const oscuro = app.screen.cells[statusY][10].key
+  assert.match(oscuro, /#0[0-9a-f]{5}|#1[0-9a-f]{5}/, `darker style: ${oscuro}`)
+  // a click outside the dialog closes it (as esc would)
+  await type(app, '\x1b[<0;3;3M')
+  assert.equal(app.store.overlay, null, 'clicking outside closes it')
+  app.render()
+  assert.equal(bgOf(), antes, 'and the background comes back')
+  // with the theme picker, the preview comes back too
+  await type(app, '\x07')
+  app.render()
+  const trows = app.overlayZones
+  const temaAntes = app.store.theme.name
+  await type(app, `\x1b[<35;${trows[1].x + 3};${trows[1].y + 1}M`)
+  assert.notEqual(app.store.theme.name, temaAntes, 'hover previews')
+  await type(app, '\x1b[<0;3;3M') // clic fuera
+  assert.equal(app.store.overlay, null)
+  assert.equal(app.store.theme.name, temaAntes, 'the preview comes back, as with esc')
   app.destroy()
 })
 

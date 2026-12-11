@@ -318,12 +318,8 @@ export class App {
       renderToasts(s, t, layout.messages, this.toasts, queuedWindowHeight(pendQueued))
     }
 
-    if (this.store.overlay) {
-      this.overlayZones = renderOverlay(s, t, this.store.overlay, layout.width, layout.height)
-    } else {
-      this.overlayZones = []
-    }
-
+    // the bottom bar goes BEFORE the dialog: the scrim of the dialog dims it
+    // too (a dialog is modal: only the dialog stays bright)
     this.footerZones = renderFooter(s, t, layout.footer, {
       provider: this.store.provider,
       model: this.store.model,
@@ -337,6 +333,12 @@ export class App {
       hoverChip: CHIPS.includes(this.hoverBtn) ? this.hoverBtn : null,
       heldChip: CHIPS.includes(this.heldBtn) ? this.heldBtn : null,
     })
+
+    if (this.store.overlay) {
+      this.overlayZones = renderOverlay(s, t, this.store.overlay, layout.width, layout.height)
+    } else {
+      this.overlayZones = []
+    }
 
     s.flush()
   }
@@ -640,6 +642,19 @@ export class App {
       return
     }
 
+    // --- autocompletion popup: the row under the mouse is selected ---------
+    // (the whole row reacts, as with the arrows: ↑↓ move, ⇥ completes)
+    if (this.popup && this.popup.items.length) {
+      const zone = this.popupZones.find((z) => ev.y === z.y && ev.x >= z.x && ev.x < z.x + z.w)
+      if (zone) {
+        if (zone.index !== this.popup.index) {
+          this.popup.index = zone.index
+          this.scheduleRender()
+        }
+        return
+      }
+    }
+
     const layout = this.currentLayout()
     let changed = false
 
@@ -708,6 +723,27 @@ export class App {
       return { msgId, ...box }
     }
     return null
+  }
+
+  /**
+   * Closes the dialog as `esc` would: coming back from the previews (theme,
+   * model) and from the folder browser. A click outside the dialog does the
+   * same: a dialog is modal, clicking outside leaves it.
+   */
+  overlayCancel() {
+    const ov = this.store.overlay
+    if (!ov) return
+    if (ov.type === 'themes' && this.themeBeforePicker) {
+      this.store.setTheme(this.themeBeforePicker)
+      this.setStatus(`theme ${this.store.theme.name}`, 'ok')
+    }
+    if (ov.type === 'models' && this.modelBefore) {
+      this.store.provider = this.modelBefore.provider
+      this.store.model = this.modelBefore.model
+      this.setStatus(`model ${this.store.provider}/${this.store.model}`, 'ok')
+    }
+    if (ov.type === 'cd') this.cdClose()
+    this.store.closeOverlay()
   }
 
   onMouse(ev) {
@@ -798,7 +834,9 @@ export class App {
           ov.index = zone.index
           const menu = this.wsActionsOverlay((ov.items || [])[zone.index])
           if (menu) this.store.openOverlay(menu)
+          return
         }
+        this.overlayCancel() // outside: it closes like esc
         return
       }
       if (zone) {
@@ -835,7 +873,9 @@ export class App {
         this.store.closeOverlay()
         return
       }
-      return // a click outside the dialog does nothing
+      // a click outside the dialog closes it, as esc would
+      this.overlayCancel()
+      return
     }
 
     // the wheel over the tab bar scrolls the tab window

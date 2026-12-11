@@ -4,7 +4,32 @@
 // ---------------------------------------------------------------------------
 
 import { truncate, strWidth, padRight } from '../core/text.js'
-import { BOX } from '../core/ansi.js'
+import { BOX, darken } from '../core/ansi.js'
+
+/** Default dim of everything behind a dialog (a theme can lower it) */
+const SCRIM = 0.62
+
+/**
+ * Dims EVERYTHING behind a dialog: background and letters go dark alike, so
+ * the dialog is the only bright thing on screen. The cells are rewritten in
+ * place (the render is by diff, so closing the dialog restores them).
+ */
+function scrim(screen, t) {
+  const amount = t.palette.scrim ?? SCRIM
+  for (let y = 0; y < screen.height; y++) {
+    const row = screen.cells[y]
+    if (!row) continue
+    for (let x = 0; x < row.length; x++) {
+      const cell = row[x]
+      if (!cell) continue
+      const [fg, bg, flags] = cell.key.split('|')
+      row[x] = {
+        ch: cell.ch,
+        key: `${fg ? darken(fg, amount) : ''}|${bg ? darken(bg, amount) : ''}|${flags ?? ''}`,
+      }
+    }
+  }
+}
 
 /**
  * Draws a centered overlay with an option list and scroll.
@@ -14,6 +39,8 @@ import { BOX } from '../core/ansi.js'
  */
 export function renderOverlay(screen, t, overlay, width, height) {
   if (!overlay) return []
+  // everything behind the dialog goes dark: only the dialog stays bright
+  scrim(screen, t)
   // renaming a workspace: a name editor, not a list
   if (overlay.type === 'ws-rename') return renderRename(screen, t, overlay, width, height)
   const all = overlay.items || []
@@ -28,8 +55,7 @@ export function renderOverlay(screen, t, overlay, width, height) {
   const p = t.palette
   const border = { fg: p.border, bg: p.bg }
 
-  // shadow and background
-  screen.fill(bx - 1, by - 1, boxW + 2, boxH + 2, { bg: t.base.bg })
+  // background (the scrim already separates it from the rest)
   screen.fill(bx, by, boxW, boxH, { bg: p.bg })
 
   const title =
@@ -136,8 +162,7 @@ function renderRename(screen, t, overlay, width, height) {
   const by = Math.max(1, Math.floor((height - boxH) / 2))
   const border = { fg: p.border, bg: p.bg }
 
-  // shadow and background
-  screen.fill(bx - 1, by - 1, boxW + 2, boxH + 2, { bg: t.base.bg })
+  // background (the scrim already separates it from the rest)
   screen.fill(bx, by, boxW, boxH, { bg: p.bg })
 
   // title
