@@ -38,6 +38,19 @@ const PENDING_BUTTONS = ['merge', 'confirm', 'cancel']
 /** Name of a workspace from its folder (last segment of the path) */
 const nombreDesdeRuta = (dir) => Store.slug(baseName(dir)) || 'ws'
 
+/**
+ * Is this mouse event inside that rectangle? The coordinates of the mouse go
+ * in base 1 and those of the rectangle in base 0, so one cell of margin is
+ * given on each side: a click on the border or a cell next to it still counts
+ * as inside (a click inside a box never closes it).
+ */
+function dentroDe(rect, ev) {
+  return (
+    ev.x >= rect.x - 1 && ev.x <= rect.x + rect.w &&
+    ev.y >= rect.y - 1 && ev.y <= rect.y + rect.h
+  )
+}
+
 export class App {
   constructor(opts = {}) {
     this.out = opts.out || process.stdout
@@ -828,6 +841,9 @@ export class App {
           return
         }
       }
+      // a click INSIDE the popup that is not a row (the title, the border)
+      // does nothing either: only what is outside closes it
+      if (ev.action === 'down' && this.popup.rect && dentroDe(this.popup.rect, ev)) return
     }
 
     // --- releasing the button --------------------------------------------------
@@ -978,7 +994,7 @@ export class App {
       // a click INSIDE the box that is not a row (the title, the border, the
       // space under the rows) does nothing either: only what is OUTSIDE closes
       const r = ov.rect
-      if (r && ev.x >= r.x && ev.x < r.x + r.w && ev.y >= r.y && ev.y < r.y + r.h) return
+      if (r && dentroDe(r, ev)) return
       // a click outside the dialog closes it, as esc would
       this.overlayCancel()
       return

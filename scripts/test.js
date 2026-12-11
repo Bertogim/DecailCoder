@@ -1166,6 +1166,42 @@ await okAsync('the text behind a dialog dims with everything else (it never shin
   app.destroy()
 })
 
+await okAsync('a click inside a dialog never closes it: only outside does', async () => {
+  const app = makeApp()
+  await app.start()
+  // --- the help: nothing to choose, so nothing should close it -------------
+  await type(app, '/help\r')
+  app.render()
+  const r = app.store.overlay.rect
+  const celda = (x, y) => `\x1b[<0;${x + 1};${y + 1}M\x1b[<0;${x + 1};${y + 1}m`
+  await type(app, celda(r.x + 4, r.y)) // the title, inside the box
+  assert.equal(app.store.overlay?.type, 'help', 'the title does not close it')
+  const z = app.overlayZones[3]
+  await type(app, celda(z.x + 3, z.y)) // a row (it has no action)
+  assert.equal(app.store.overlay?.type, 'help', 'nor does a row')
+  await type(app, celda(r.x + 2, r.y + r.h - 1)) // inside, below the rows
+  assert.equal(app.store.overlay?.type, 'help', 'nor the space under the rows')
+  await type(app, celda(2, 1)) // outside: over the tab bar
+  assert.equal(app.store.overlay, null, 'outside it closes, as esc')
+
+  // --- the cd browser: entering a folder walks, it does not close ----------
+  await type(app, '/cd\r')
+  const zc = app.overlayZones.find((zz) => app.store.overlay.items[zz.index]?.dir)
+  await type(app, celda(zc.x + 3, zc.y))
+  assert.equal(app.store.overlay?.type, 'cd', 'entering a folder keeps the browser')
+  await type(app, celda(2, 1))
+  assert.equal(app.store.overlay, null, 'and outside it closes')
+
+  // --- the autocompletion popup: the same --------------------------------
+  await type(app, '/w')
+  const rp = app.popup.rect
+  await type(app, celda(rp.x + 3, rp.y)) // the title of the popup
+  assert.ok(app.popup, 'a click inside the popup does not close it either')
+  await type(app, celda(2, 1))
+  assert.equal(app.popup, null, 'outside it closes')
+  app.destroy()
+})
+
 await okAsync('the wheel over the dimmed background closes the dialog (like esc)', async () => {
   const app = makeApp()
   await app.start()
