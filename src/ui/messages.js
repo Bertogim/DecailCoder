@@ -245,15 +245,16 @@ function renderUserMessage(msg, t, width, glow = 0) {
   // so copying a selection that crosses an own message must not bring the
   // borders along. `copy` = clean text, `copyFrom` = column (of the drawn
   // line) where that text starts.
-  // ╭ + ─ + title + relleno + hora + espacio + ─ + ╯  == inner exactos
-  const topFill = Math.max(0, inner - strWidth(title) - strWidth(time) - 5)
+  // ╭ + ─ + title + relleno + espacio + hora + espacio + ─ + ╯  == inner exactos
+  const topFill = Math.max(0, inner - strWidth(title) - strWidth(time) - 6)
   const out = []
   out.push({
     segs: [
       S(BOX.rounded.tl + BOX.rounded.h, { fg: boxBorder, bg: boxBg }),
       S(title, { fg: t.msgUser.title, bg: boxBg, bold: true }),
       S(BOX.rounded.h.repeat(topFill), { fg: boxBorder, bg: boxBg }),
-      S(time, { fg: t.msgTool.meta, bg: boxBg }),
+      // un espacio a cada lado de la hora: el reloj no pega contra el borde
+      S(' ' + time, { fg: t.msgTool.meta, bg: boxBg }),
       S(' ' + BOX.rounded.h, { fg: boxBorder, bg: boxBg }),
       S(BOX.rounded.tr, { fg: boxBorder, bg: boxBg }),
     ],

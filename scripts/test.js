@@ -644,7 +644,7 @@ await okAsync('right click over a workspace opens the rename · color · close m
   assert.equal(app.store.overlay?.type, 'ws-actions', `menu: ${app.store.overlay?.type}`)
   assert.deepEqual(
     app.store.overlay.items.map((i) => i.label),
-    ['rename', 'color', 'close'],
+    ['rename', 'color', 'path', 'close'],
   )
   // rename from the menu
   await type(app, '\r')
@@ -932,7 +932,7 @@ await okAsync('the popup scrolls when there are more commands than rows', async 
   app.destroy()
 })
 
-await okAsync('the popup rows are clickable', async () => {
+await okAsync('the popup rows are clickable (and a whole command runs)', async () => {
   const app = makeApp()
   await app.start()
   await type(app, '/')
@@ -941,22 +941,103 @@ await okAsync('the popup rows are clickable', async () => {
   assert.ok(zone, 'there must be a zone for /theme')
   // el evento SGR es 1-based
   await type(app, `\x1b[<0;${zone.x + 2};${zone.y + 1}M`)
-  assert.equal(app.buffer.value, '/theme ')
+  assert.equal(app.store.overlay?.type, 'themes', 'the click opens the picker, like ⏎')
+  assert.equal(app.buffer.value, '', 'and the box is left empty')
   assert.equal(app.popup, null)
   app.destroy()
 })
 
-await okAsync('the wheel over the popup moves the selection', async () => {
+await okAsync('clicking a command with a <placeholder> leaves it written, not run', async () => {
   const app = makeApp()
   await app.start()
   await type(app, '/')
   app.render()
-  const y = app.popupZones[0].y + 1
+  const zone = app.popupZones.find((z) => app.popup.items[z.index].label === '/workspace <name>')
+  assert.ok(zone, 'there must be a zone for /workspace <name>')
+  await type(app, `\x1b[<0;${zone.x + 2};${zone.y + 1}M`)
+  assert.equal(app.store.overlay, null, 'it does NOT run: the argument is missing')
+  assert.equal(app.buffer.value, '/workspace <name> ', 'it is left written')
+  // y se ve en la caja (la escritura directa del buffer no puede dejar el
+  // texto del render anterior pegado)
+  app.render()
+  const fila = app.screen.toPlain()[app.currentLayout().input.y + 1]
+  assert.ok(fila.includes('/workspace <name>'), `la caja debe mostrarlo: ${JSON.stringify(fila.slice(0, 40))}`)
+  app.destroy()
+})
+
+await okAsync('clicking an @file only inserts it (it is not a command)', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'mira @src/ui')
+  app.render()
+  const zone = app.popupZones[0]
+  await type(app, `\x1b[<0;${zone.x + 2};${zone.y + 1}M`)
+  assert.ok(app.buffer.value.startsWith('mira @src/ui/'), `buffer=${app.buffer.value}`)
+  assert.ok(app.buffer.value.includes(' '), 'it must close with a space')
+  assert.equal(app.store.overlay, null)
+  app.destroy()
+})
+
+await okAsync('the wheel over the popup scrolls the list (not the selection)', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/')
+  app.render()
+  const rows = app.popupZones.length
   const n = app.popup.items.length
-  await type(app, `\x1b[<64;10;${y}M`) // wheel up
-  assert.equal(app.popup.index, n - 1)
-  await type(app, `\x1b[<65;10;${y}M`) // wheel down
-  assert.equal(app.popup.index, 0)
+  assert.ok(n > rows, 'there must be more commands than rows')
+  const y = app.popupZones[0].y + 1
+  // the selection goes to the middle with the arrows (the wheel is not for that)
+  for (let i = 0; i < 3; i++) await type(app, '\x1b[B')
+  app.render()
+  assert.equal(app.popup.index, 3)
+  assert.equal(app.popup.scrollTop, 0)
+  // wheel down: the LIST goes down, the selection stays put while it is seen
+  await type(app, `\x1b[<65;10;${y}M`)
+  assert.equal(app.popup.scrollTop, 1, 'the window moves down')
+  assert.equal(app.popup.index, 3, 'the selection does not move')
+  await type(app, `\x1b[<65;10;${y}M`)
+  assert.equal(app.popup.scrollTop, 2)
+  assert.equal(app.popup.index, 3)
+  // when the scroll would hide it, it sticks to the edge: it never disappears
+  for (let i = 0; i < 4; i++) await type(app, `\x1b[<65;10;${y}M`)
+  assert.equal(app.popup.scrollTop, 6)
+  assert.equal(app.popup.index, 6, 'the marked row follows the edge')
+  // and back up: the list moves, the marker stays
+  await type(app, `\x1b[<64;10;${y}M`)
+  assert.equal(app.popup.scrollTop, 5)
+  assert.equal(app.popup.index, 6, 'it stays on the edge')
+  app.destroy()
+})
+
+await okAsync('scrolling to the end keeps the marked row in sight', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/')
+  app.render()
+  const rows = app.popupZones.length
+  const n = app.popup.items.length
+  const y = app.popupZones[0].y + 1
+  for (let i = 0; i < n; i++) await type(app, `\x1b[<65;10;${y}M`) // a fondo
+  assert.equal(app.popup.scrollTop, n - rows, 'the window stops at the end')
+  assert.equal(app.popup.index, n - rows, 'y la marcada se pega al borde')
+  for (let i = 0; i < n; i++) await type(app, `\x1b[<64;10;${y}M`) // y de vuelta
+  assert.equal(app.popup.scrollTop, 0)
+  app.destroy()
+})
+
+await okAsync('the wheel outside the popup scrolls the chat, not the list', async () => {
+  const app = makeApp(100, 20)
+  await app.start()
+  await type(app, '/')
+  await type(app, '\x1b2') // chat with a long history: it has scroll
+  app.render()
+  const before = app.popup.scrollTop
+  const scrollBefore = app.store.active.scroll
+  // rueda arriba sobre los mensajes (el popup está abajo, junto al input)
+  await type(app, `\x1b[<64;50;3M`)
+  assert.equal(app.popup.scrollTop, before, 'la lista no se mueve')
+  assert.ok(app.store.active.scroll > scrollBefore, 'the chat scrolls')
   app.destroy()
 })
 
@@ -969,6 +1050,76 @@ await okAsync('a click on the files popup inserts the @file', async () => {
   await type(app, `\x1b[<0;${zone.x + 2};${zone.y + 1}M`)
   assert.ok(app.buffer.value.startsWith('mira @src/ui/'), `buffer=${app.buffer.value}`)
   assert.ok(app.buffer.value.includes(' '), 'it must close with a space')
+  app.destroy()
+})
+
+console.log('\napp: the wheel over the menus')
+
+await okAsync('the wheel over the box of a dialog scrolls it, it never closes', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/help\r')
+  assert.equal(app.store.overlay?.type, 'help')
+  const n = app.store.overlay.items.length
+  app.render()
+  const r = app.store.overlay.rect
+  assert.ok(r, 'the dialog must keep its rectangle')
+  const dentro = `\x1b[<65;${r.x + 5};${r.y + 4}M`
+  // un solo scroll baja la lista: el diálogo NO desaparece
+  await type(app, dentro)
+  assert.equal(app.store.overlay?.type, 'help', 'the dialog stays')
+  assert.equal(app.store.overlay.scrollTop, 1, 'the list moved')
+  // ni siquiera al final: se queda ahí, no cierra ni deja pasar el chat
+  for (let i = 0; i < n + 4; i++) await type(app, dentro)
+  assert.equal(app.store.overlay?.type, 'help', 'al final también se queda')
+  assert.equal(app.store.overlay.scrollTop, n - app.overlayZones.length, 'and it stops there')
+  assert.equal(app.store.active.scroll, 0, 'the chat behind does not scroll')
+  app.destroy()
+})
+
+await okAsync('the wheel over the dimmed background closes the dialog (like esc)', async () => {
+  const app = makeApp()
+  await app.start()
+  const original = app.store.theme.name
+  await type(app, '\x07') // ctrl+g -> themes
+  assert.equal(app.store.overlay?.type, 'themes')
+  await type(app, '\x1b[B') // la vista previa cambia el tema
+  assert.notEqual(app.store.theme.name, original)
+  const scroll = app.store.active.scroll
+  const r = app.store.overlay.rect
+  // fuera del cuadro (sobre el fondo oscurecido): cierra como esc
+  await type(app, `\x1b[<64;5;${r.y - 1}M`)
+  assert.equal(app.store.overlay, null, 'the wheel closes the dialog')
+  assert.equal(app.store.theme.name, original, 'like esc: the theme there was is restored')
+  assert.equal(app.store.active.scroll, scroll, 'the chat behind does not scroll')
+  app.destroy()
+})
+
+await okAsync('a dialog whose list fits does not react to the wheel either', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '\x07') // ctrl+g -> themes (they all fit)
+  assert.equal(app.store.overlay?.type, 'themes')
+  const r = app.store.overlay.rect
+  await type(app, `\x1b[<64;${r.x + 5};${r.y + 3}M`) // wheel up over the box
+  assert.equal(app.store.overlay?.type, 'themes', 'nothing to walk: it stays')
+  assert.equal(app.store.active.scroll, 0, 'and the chat does not scroll')
+  app.destroy()
+})
+
+await okAsync('the wheel over the folder browser walks it, and closes off the box', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/cd\r')
+  assert.equal(app.store.overlay?.type, 'cd')
+  app.render()
+  const r = app.store.overlay.rect
+  // sobre el cuadro: recorre la lista, nunca cierra
+  for (let i = 0; i < 80; i++) await type(app, `\x1b[<65;${r.x + 5};${r.y + 4}M`)
+  assert.equal(app.store.overlay?.type, 'cd', 'se sigue navegando')
+  // fuera del cuadro: cierra
+  await type(app, `\x1b[<65;5;${r.y - 1}M`)
+  assert.equal(app.store.overlay, null, 'it closes')
   app.destroy()
 })
 
@@ -1242,6 +1393,87 @@ await okAsync('the dialog scrolls when there are many folders', async () => {
   )
   for (let i = 0; i < app.overlayZones.length; i++) await type(app, '\x1b[B')
   assert.ok(app.store.overlay.scrollTop > 0, 'it should scroll')
+  app.destroy()
+})
+
+console.log('\napp: the path line of /cd')
+
+await okAsync('the path line fills itself in as you walk', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/cd\r')
+  assert.equal(app.store.overlay?.type, 'cd')
+  app.render()
+  assert.equal(app.store.overlay.ruta, app.store.cwd)
+  assert.equal(app.store.overlay.edit, false, 'starts walking the list, not editing')
+  // al bajar, la línea pasa a decir la carpeta señalada
+  await type(app, '\x1b[B')
+  const item = app.store.overlay.items[app.store.overlay.index]
+  assert.equal(app.store.overlay.input.value, item.dir, 'the line follows the walk')
+  await type(app, '\x1b[B')
+  assert.equal(
+    app.store.overlay.input.value,
+    app.store.overlay.items[app.store.overlay.index].dir,
+    'and it keeps following',
+  )
+  // y con ↑ vuelve a la carpeta de arriba
+  await type(app, '\x1b[A')
+  assert.equal(
+    app.store.overlay.input.value,
+    app.store.overlay.items[app.store.overlay.index].dir,
+  )
+  app.destroy()
+})
+
+await okAsync('typing a path in the line navigates there (⏎)', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/cd\r')
+  app.render()
+  const antes = app.store.cwd
+  // teclear reemplaza la ruta (es un campo de ruta, no una inserción)
+  await type(app, 'src/ui')
+  assert.equal(app.store.overlay.edit, true)
+  assert.equal(app.store.overlay.input.value, 'src/ui')
+  await type(app, '\r')
+  await waitFor(() => app.store.cwd.endsWith('/src/ui'))
+  assert.equal(app.store.cwd, process.cwd(), 'el navegador realmente hace chdir')
+  // la línea queda con la ruta absoluta del destino
+  assert.equal(app.store.overlay.input.value, app.store.cwd)
+  assert.equal(app.store.overlay.edit, false, 'vuelve al paseo')
+  // ~ lleva a casa
+  await type(app, process.env.HOME)
+  await type(app, '\r')
+  await waitFor(() => app.store.cwd === process.env.HOME)
+  // y una ruta que no existe avisa y se queda
+  await type(app, 'esto/no/existe')
+  await type(app, '\r')
+  assert.match(app.toast.text, /no such folder/)
+  assert.equal(app.store.cwd, process.env.HOME, 'no se mueve')
+  assert.notEqual(app.store.cwd, antes)
+  app.destroy()
+})
+
+await okAsync('a click on the line drops the cursor there, and ␈ keeps the path', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/cd\r')
+  app.render()
+  const r = app.store.overlay.rect
+  const linea = app.overlayZones.find((z) => z.ruta)
+  assert.ok(linea, 'the line has its own clickable zone')
+  await type(app, `\x1b[<0;${linea.x + 5};${linea.y + 1}M`)
+  assert.equal(app.store.overlay.edit, true, 'a click puts the cursor in the line')
+  assert.ok(app.store.overlay.input.cx > 0, 'al final de la ruta')
+  // backspace borra sin llevarse la ruta entera
+  const valor = app.store.overlay.input.value
+  await type(app, '\x7f')
+  assert.equal(app.store.overlay.input.value, valor.slice(0, -1))
+  // esc sale del modo y la línea vuelve a la carpeta del navegador
+  await type(app, '\x1b')
+  assert.equal(app.store.overlay.edit, false)
+  assert.equal(app.store.overlay.input.value, app.store.overlay.ruta)
+  assert.equal(app.store.overlay?.type, 'cd', 'y el navegador sigue abierto')
   app.destroy()
 })
 
@@ -1559,17 +1791,92 @@ await okAsync('switching workspace from the picker', async () => {
   app.destroy()
 })
 
-await okAsync('creating a new workspace from the picker', async () => {
+await okAsync('a new workspace asks for its folder and takes its name from it', async () => {
   const app = makeApp()
   await app.start()
   const before = app.store.workspaces.length
   await type(app, '/workspace\r')
-  const total = app.store.overlay.items.length - 1
-  for (let i = 0; i < total; i++) await type(app, '\x1b[B')
+  // hasta "+ new workspace" (la selección envuelve: se busca su índice)
+  const idx = app.store.overlay.items.findIndex((i) => i.nuevo)
+  let tope = 0
+  while (app.store.overlay.index !== idx && tope++ < 20) await type(app, '\x1b[B')
   await type(app, '\r')
-  assert.equal(app.store.workspaces.length, before + 1, 'it must be created')
-  assert.equal(app.store.workspace.name, `ws-${before + 1}`)
-  assert.equal(app.store.activeChats.length, 1, 'with a chat inside')
+  // no se crea a ciegas: se abre el navegador de carpetas
+  assert.equal(app.store.overlay?.type, 'cd', 'the folder browser opens')
+  assert.equal(app.store.overlay.purpose, 'ws', 'choosing the path of a workspace')
+  assert.equal(app.store.workspaces.length, before, 'nothing is created yet')
+  // teclear la ruta y ⏎ navega (como /cd); ⇥ elige esa carpeta
+  await type(app, 'themes')
+  await type(app, '\r')
+  assert.equal(app.store.overlay?.type, 'cd', 'entering does not create anything yet')
+  assert.ok(app.store.overlay.ruta.endsWith('/themes'), 'the browser walked in')
+  await type(app, '\t')
+  const ws = app.store.workspaces.find((w) => w.name === 'themes')
+  assert.ok(ws, 'it is created with the name of the folder')
+  assert.ok(ws.path.endsWith('/themes'), `path: ${ws.path}`)
+  assert.equal(app.store.workspace.name, 'themes', 'y queda activo')
+  // el nombre repetido no pisa al anterior: se sufija
+  await type(app, '/workspace\r')
+  const idx2 = app.store.overlay.items.findIndex((i) => i.nuevo)
+  tope = 0
+  while (app.store.overlay.index !== idx2 && tope++ < 20) await type(app, '\x1b[B')
+  await type(app, '\r')
+  await type(app, 'themes')
+  await type(app, '\r')
+  await type(app, '\t')
+  assert.equal(app.store.workspace.name, 'themes-2', 'the second one gets a suffix')
+  // elegir la ruta NO mueve la carpeta de la app: se queda donde estaba
+  assert.ok(app.store.cwd.endsWith('/DecailCoder'), `cwd: ${app.store.cwd}`)
+  app.destroy()
+})
+
+await okAsync('the "p" key of the picker chooses the path of the selected one', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/workspace\r')
+  await type(app, '\x1b[B') // api-gateway
+  await type(app, 'p')
+  assert.equal(app.store.overlay?.type, 'cd')
+  assert.equal(app.store.overlay.purpose, 'ws')
+  assert.equal(app.store.overlay.title, 'path of api-gateway')
+  await type(app, 'src') // entra en src/
+  await type(app, '\r')
+  await type(app, '\t') // ⇥ elige
+  assert.ok(app.store.workspaces.find((w) => w.name === 'api-gateway').path.endsWith('/src'))
+  assert.equal(app.store.overlay, null, 'y se cierra')
+  app.destroy()
+})
+
+await okAsync('the path of a workspace is edited from its menu', async () => {
+  const app = makeApp()
+  await app.start()
+  assert.equal(app.store.workspaces.find((w) => w.name === 'api-gateway').path, null)
+  await type(app, '/workspace\r')
+  app.render()
+  // clic derecho sobre la fila de api-gateway: menú
+  const row = app.overlayZones.find((z) => app.store.overlay.items[z.index]?.label === 'api-gateway')
+  await type(app, `\x1b[<2;${row.x + 3};${row.y + 1}M`)
+  assert.equal(app.store.overlay?.type, 'ws-actions')
+  // hasta "path" (rename · color · path · close)
+  await type(app, '\x1b[B'); await type(app, '\x1b[B')
+  await type(app, '\r')
+  // el navegador se abre sobre ese workspace
+  assert.equal(app.store.overlay?.type, 'cd')
+  assert.equal(app.store.overlay.purpose, 'ws')
+  assert.equal(app.store.overlay.title, 'path of api-gateway')
+  await type(app, 'src/ui')
+  await type(app, '\r') // entra en la subcarpeta
+  assert.ok(app.store.overlay.ruta.endsWith('/src/ui'), 'el navegador entra')
+  assert.ok(app.store.cwd.endsWith('/DecailCoder'), 'y el cwd de la app no se mueve')
+  await type(app, '\t') // ⇥ elige esta
+  assert.ok(app.store.workspaces.find((w) => w.name === 'api-gateway').path.endsWith('/src/ui'))
+  assert.equal(app.store.overlay, null, 'y el diálogo se cierra')
+  // el nombre no cambia: la ruta es la etiqueta, el nombre se edita aparte
+  assert.equal(app.store.workspace.name, 'decail')
+  // y sin carpeta se dice en el picker
+  await type(app, '/workspace\r')
+  const fila = app.store.overlay.items.find((i) => i.label === 'api-gateway')
+  assert.ok(fila.desc.includes('DecailCoder/src/ui'), `desc: ${fila.desc}`)
   app.destroy()
 })
 

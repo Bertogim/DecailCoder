@@ -40,11 +40,11 @@ export async function runCommand(app, name, arg) {
       app.newChat()
       break
     case 'close':
-      store.closeChat(chat.id)
+      // through the backend: it also drops the pending messages of that chat
+      app.closeChatById(chat.id)
       break
     case 'clear':
-      chat.clear()
-      store.emit('clear')
+      app.clearChat()
       break
     case 'theme':
       app.openThemePicker()
@@ -148,7 +148,9 @@ export function helpItems() {
     { label: 'CTRL+N', desc: 'new chat', shortcut: 'ctrl+n' },
     { label: 'CTRL+L', desc: 'clear the chat', shortcut: 'ctrl+l' },
     { label: 'Page Up / Down', desc: 'scroll the history', shortcut: 'pgup pgdn' },
-    { label: 'Mouse wheel', desc: 'scroll the history', shortcut: 'wheel' },
+    { label: 'Mouse wheel', desc: 'scroll the history · over a menu it closes it · over the / popup it scrolls the list', shortcut: 'wheel' },
+    { label: 'Path line', desc: 'in /cd: type or paste a path and press enter', shortcut: 'type' },
+    { label: 'r · c · path', desc: 'in the workspace menu: rename · color · choose its folder', shortcut: 'keys' },
     { label: 'Drag', desc: 'select text and copy it', shortcut: 'drag' },
     { label: 'CTRL+Up / Down', desc: 'select message', shortcut: 'ctrl+arrows' },
     { label: 'o', desc: 'expand/collapse the output of a tool', shortcut: 'o' },

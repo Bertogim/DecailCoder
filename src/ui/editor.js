@@ -49,6 +49,17 @@ export class TextBuffer {
     return this.value.trim() === ''
   }
 
+  /**
+   * Replaces a whole line (the autocompletion popup inserts with this).
+   * The wrap cache is dropped: writing `lines[i]` directly would leave the
+   * box painting the text of the previous render.
+   */
+  setLine(index, text) {
+    if (index < 0 || index >= this.lines.length) return
+    this.lines[index] = text
+    this._wrap = null
+  }
+
   /** Inserts text (it may contain \n) at the cursor */
   insert(text) {
     if (!text) return

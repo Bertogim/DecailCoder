@@ -1,0 +1,215 @@
+// ---------------------------------------------------------------------------
+// scripts/test-daemon.js — the backend as a background service.
+// Starts a daemon in-process on a socket of its own, attaches a client to it
+// and checks that the two halves talk, that the state stays on the daemon side
+// and that the view state stays on the frontend side.
+//   node scripts/test-daemon.js
+// ---------------------------------------------------------------------------
+
+import assert from 'node:assert/strict'
+import path from 'node:path'
+import { tmpdir } from 'node:os'
+import { rmSync, writeFileSync } from 'node:fs'
+import { Backend } from '../src/backend/index.js'
+import { BackendServer } from '../src/backend/server.js'
+import { BackendClient } from '../src/backend/client.js'
+
+let passed = 0
+let failed = 0
+
+const ok = async (name, fn) => {
+  try {
+    await fn()
+    passed++
+    console.log(`  ✔ ${name}`)
+  } catch (err) {
+    failed++
+    console.log(`  ✖ ${name}\n      ${err.message.replace(/\n/g, '\n      ')}`)
+  }
+}
+
+async function waitFor(fn, timeout = 8000, step = 25) {
+  const inicio = Date.now()
+  while (Date.now() - inicio < timeout) {
+    let good = false
+    try {
+      good = !!fn()
+    } catch {
+      good = false
+    }
+    if (good) return true
+    await new Promise((r) => setTimeout(r, step))
+  }
+  return false
+}
+
+const SOCKET = path.join(tmpdir(), `decail-daemon-test-${process.pid}.sock`)
+
+const backend = new Backend()
+backend.seed()
+const server = new BackendServer({ backend, socketPath: SOCKET })
+await server.listen()
+
+const events = []
+const client = new BackendClient({ socketPath: SOCKET })
+client.on((ev) => events.push(ev))
+
+await waitFor(() => client._ready, 3000)
+
+console.log('\ndaemon: attaching')
+
+await ok('the client paints from the daemon state at once', async () => {
+  assert.ok(await waitFor(() => client.store.chats.length >= 4), 'the demo chats arrive')
+  assert.ok(client.store.workspaces.length >= 2, 'with the workspaces')
+  assert.equal(typeof client.store.theme.name, 'string', 'and the theme')
+})
+
+await ok('a message goes over and the answer comes back streaming', async () => {
+  const chat = client.store.active
+  client.send(chat.id, 'there is a bug in the cursor')
+  assert.ok(await waitFor(() => chat.busy === true), 'the turn starts on the daemon')
+  assert.ok(await waitFor(() => chat.busy === false), 'and ends there')
+  const users = chat.messages.filter((m) => m.role === 'user').map((m) => m.parts[0].text)
+  assert.ok(users.includes('there is a bug in the cursor'), 'the user message is in the history')
+  assert.ok(chat.messages.some((m) => m.role === 'assistant'), 'and the answer too')
+})
+
+await ok('the notices of the backend arrive as events (frontend decides)', async () => {
+  // close all the chats but one, and then try one more: the last one warns
+  // through a notice (the TUI turns it into a toast; a web one, into a push)
+  while (client.store.chats.length > 1) {
+    await client.closeChat(client.store.active.id)
+  }
+  await client.closeChat(client.store.active.id)
+  assert.ok(
+    await waitFor(() => events.some((e) => e.type === 'notice' && /cannot close the last chat/.test(e.text))),
+    'the warning of the last chat came as an event',
+  )
+})
+
+await ok('the queue behaves the same from here', async () => {
+  const chat = client.store.active
+  chat.clear()
+  client.send(chat.id, 'explain the architecture to me')
+  assert.ok(await waitFor(() => chat.busy), 'a turn starts')
+  client.enqueue(chat.id, 'a queued one')
+  assert.ok(await waitFor(() => client.pending.length === 1), 'it waits in the panel')
+  assert.equal(client.pending[0].kind, 'queued')
+  assert.ok(await waitFor(() => client.pending.length === 0, 12000), 'and goes out at the end')
+})
+
+await ok('view state stays on the frontend across snapshots', async () => {
+  const chat = client.store.active
+  chat.scroll = 7
+  chat.follow = false
+  client.send(chat.id, 'one more message')
+  await waitFor(() => chat.messages.some((m) => m.parts[0].text === 'one more message'))
+  await new Promise((r) => setTimeout(r, 120))
+  assert.equal(chat.scroll, 7, 'the scroll does not jump with each snapshot')
+  assert.equal(chat.follow, false, 'nor does the follow')
+})
+
+await ok('data writes travel to the daemon', async () => {
+  client.store.provider = 'openai'
+  client.store.model = 'gpt-5'
+  client.store.setAgent('plan')
+  await waitFor(() => backend.store.provider === 'openai' && backend.store.model === 'gpt-5')
+  assert.equal(backend.store.agent, 'plan', 'the mode changed on the daemon side')
+  assert.equal(client.store.provider, 'openai', 'and back in the mirror')
+})
+
+await ok('chat writes travel too', async () => {
+  const chat = client.store.active
+  chat.system('a notice written from the frontend')
+  await waitFor(() => backend.active.messages.some((m) => m.parts[0]?.text === 'a notice written from the frontend'))
+})
+
+await ok('chdir runs in the daemon process', async () => {
+  const cwd = await client.chdir(tmpdir())
+  assert.equal(cwd, tmpdir(), 'the daemon moved')
+  await waitFor(() => client.store.cwd === tmpdir(), 'and the mirror knows')
+})
+
+await ok('interrupt reaches the turn on the daemon', async () => {
+  const chat = client.store.active
+  client.send(chat.id, 'explain the architecture to me')
+  assert.ok(await waitFor(() => chat.busy), 'it starts')
+  client.interrupt(chat.id)
+  assert.ok(await waitFor(() => chat.busy === false), 'and stops')
+})
+
+await ok('the daemon keeps the state with the frontend gone', async () => {
+  const antes = client.store.active.messages.length
+  // the frontend leaves: the daemon stays (that is the whole point)
+  client.close()
+  await new Promise((r) => setTimeout(r, 200))
+  assert.ok(backend.store.active.messages.length >= antes, 'the state is still there')
+  // ...and a new frontend attaches to the very same state
+  const otro = new BackendClient({ socketPath: SOCKET, autoRetry: false })
+  const otroEventos = []
+  otro.on((ev) => otroEventos.push(ev))
+  assert.ok(await waitFor(() => otro._ready, 3000), 'it connects')
+  assert.ok(await waitFor(() => otro.store.active?.messages.length >= antes), 'it sees everything')
+  assert.ok(
+    otroEventos.some((e) => e.type === 'notice' && /conectado/.test(e.text)),
+    'and it knows it attached to a running backend',
+  )
+  otro.close()
+})
+
+server.close()
+try {
+  rmSync(SOCKET, { force: true })
+} catch {
+  /* nothing to remove */
+}
+client.close()
+
+// ---------------------------------------------------------------------------
+// a leftover socket from a daemon that was killed without cleaning up
+// ---------------------------------------------------------------------------
+
+console.log('\ndaemon: leftover socket')
+
+const SOCKET2 = path.join(tmpdir(), `decail-daemon-stale-${process.pid}.sock`)
+try {
+  rmSync(SOCKET2, { force: true })
+} catch {
+  /* nothing to remove */
+}
+// a file nobody answers: the daemon before us died without saying goodbye
+writeFileSync(SOCKET2, 'not a socket')
+
+const otroBackend = new Backend()
+otroBackend.seed()
+const otroServer = new BackendServer({ backend: otroBackend, socketPath: SOCKET2 })
+await ok('a leftover socket is taken over, not fought over', async () => {
+  await otroServer.listen()
+  const otro = new BackendClient({ socketPath: SOCKET2, autoRetry: false })
+  assert.ok(await waitFor(() => otro._ready, 3000), 'a new client attaches')
+  assert.ok(await waitFor(() => otro.store.chats.length >= 4), 'and sees the state of the new daemon')
+  otro.close()
+})
+
+// and when there IS a live daemon on that path, the new one says so instead
+await ok('a live socket is reported, not stolen', async () => {
+  const tercero = new BackendServer({ backend: new Backend(), socketPath: SOCKET2 })
+  let err = null
+  try {
+    await tercero.listen()
+  } catch (e) {
+    err = e
+  }
+  assert.ok(err, 'it must refuse to start')
+  assert.match(String(err.message), /already a daemon/)
+})
+
+otroServer.close()
+try {
+  rmSync(SOCKET2, { force: true })
+} catch {
+  /* nothing to remove */
+}
+
+console.log(`\n${passed} passed, ${failed} failed\n`)
+process.exit(failed ? 1 : 0)

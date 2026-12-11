@@ -1,5 +1,7 @@
 // ---------------------------------------------------------------------------
-// app.js — main application: terminal, render loop, keyboard and mouse
+// app.js — FRONTEND (terminal UI): render loop, keyboard, mouse and the slash
+// commands. It translates every key into backend calls and repaints when the
+// backend says so: it never runs an AI turn (that lives in src/backend).
 // ---------------------------------------------------------------------------
 
 import { Screen } from './core/screen.js'
@@ -7,15 +9,14 @@ import { parseKeys } from './core/keys.js'
 import { computeLayout, MIN_HEIGHT, MIN_WIDTH } from './ui/layout.js'
 import { renderTabbar, renderSeparator } from './ui/tabbar.js'
 import { renderMessages, renderPendingWindows, queuedWindowHeight, moveSelection, normalizeSelection, selectedText } from './ui/messages.js'
-import { renderInput, renderPopup, movePopup } from './ui/inputbox.js'
+import { renderInput, renderPopup, movePopup, scrollPopup, popupVisibleRows } from './ui/inputbox.js'
 import { renderStatus, renderFooter } from './ui/status.js'
-import { renderOverlay, moveOverlay } from './ui/overlays.js'
+import { renderOverlay, moveOverlay, scrollOverlay } from './ui/overlays.js'
 import { Store, WORKSPACE_COLORS } from './state/store.js'
 import { TextBuffer } from './ui/editor.js'
 import { matchCommands, commands, runCommand, helpItems } from './commands.js'
 import { models, modelLabel } from './models.js'
-import { runTurn, seedWelcome, seedDemo, fileTree, Token } from './ai/fake.js'
-import { textPart, toolPart } from './state/chat.js'
+import { fileTree } from './ai/fake.js'
 import { themes } from '../themes/index.js'
 import {
   ENTER_ALT, EXIT_ALT, HIDE_CURSOR, SHOW_CURSOR, MOUSE_ON, MOUSE_OFF, BRACKET_PASTE_ON, BRACKET_PASTE_OFF,
@@ -24,43 +25,39 @@ import {
 import { truncate, strWidth } from './core/text.js'
 import { copyToClipboard } from './core/clipboard.js'
 import { renderToasts } from './ui/toast.js'
-import { listDirs, parentDir, shortPath } from './state/fsdir.js'
+import { Backend } from './backend/index.js'
+import { listDirs, parentDir, shortPath, toAbsDir, isDir, baseName } from './state/fsdir.js'
 
 /** Chips of the bottom bar (clickable: model picker / mode toggle) */
 const CHIPS = ['model', 'mode']
 /** Buttons of the pending windows (⧉ / ✓ / ✗) */
 const PENDING_BUTTONS = ['merge', 'confirm', 'cancel']
 
+/** Name of a workspace from its folder (last segment of the path) */
+const nombreDesdeRuta = (dir) => Store.slug(baseName(dir)) || 'ws'
+
 export class App {
   constructor(opts = {}) {
     this.out = opts.out || process.stdout
     this.in = opts.stdin || process.stdin
     this.screen = new Screen(this.out, { use256: !!opts.use256 })
-    this.store = new Store()
+    // the backend owns the state and the turns: this TUI is one more frontend
+    // on top of it (a web one would only need the same events + calls)
+    this.backend = opts.backend || new Backend()
 
     // initial theme from the CLI: --theme=nord
     const themeArg = (opts.args || []).find((a) => a.startsWith('--theme='))
-    if (themeArg) this.store.setTheme(themeArg.split('=')[1])
+    if (themeArg) this.backend.store.setTheme(themeArg.split('=')[1])
 
     this.buffer = new TextBuffer('')
     this.history = []
     this.historyIndex = -1
     this.frame = 0
-    this.token = null
     this.popup = null
     this.tabZones = []
     this.inputLines = 1
-    this.tokens = 0
-    this.context = 0
     this.timer = null
     this.running = false
-    // pending messages: {text, kind:'hint'|'queued', chatId, at}
-    //   hint   (⏎ with the AI busy) → goes out with a tool result or at the end
-    //   queued (^⏎)                → waits for the AI to finish EVERYTHING
-    this.pending = []
-    // messages already in the history waiting for their reply turn
-    this.ready = []
-    this.dispatching = false
     // theme active before opening the picker (to restore with esc)
     this.themeBeforePicker = null
 
@@ -94,17 +91,26 @@ export class App {
     this.mergeSel = new Set()
     // message the menu (revert/fork/copy) was opened on
     this.msgActionId = null
-    // tool tracking so guide messages go out on a tool result
-    this._toolMsgId = null
-    this._toolDone = 0
     // copy function (it can be replaced in tests)
     this.copier = copyToClipboard
+  }
+
+  /** The backend's store (read it freely; the turns live on the other side) */
+  get store() {
+    return this.backend.store
+  }
+
+  /** Pending messages of the active chat (guides + queue), straight from the backend */
+  get pending() {
+    return this.backend.pending
   }
 
   // ------------------------------------------------------------------ lifecycle
 
   async start() {
-    this.seedChats()
+    this.backend.seed()
+    // the backend publishes everything that happens: this frontend only listens
+    this.backend.on(this.onBackend)
     this.out.write(ENTER_ALT + HIDE_CURSOR + BRACKET_PASTE_ON + KEYBOARD_ENHANCED_ON)
     if (this.in.isTTY && this.in.setRawMode) this.in.setRawMode(true)
     this.in.resume()
@@ -114,33 +120,22 @@ export class App {
     this.rest = ''
     this.in.on('data', this.onData)
     this.out.on?.('resize', this.onResize)
-    // any state change (tab, workspace, theme, dialog) repaints
-    this.store.on(() => this.scheduleRender())
 
     this.render()
     return this
   }
 
-  seedChats() {
-    // two workspaces to see the color and the even/odd tint of the tabs
-    this.store.ensureWorkspace('decail')
-    const a = this.store.newChat({ title: 'welcome', agent: 'build' })
-    seedWelcome(a)
-    const b = this.store.newChat({ title: 'review tabbar', agent: 'build' })
-    seedDemo(b)
-    const c = this.store.newChat({ title: 'fix cursor', agent: 'plan' })
-    c.system('cursor blinking comes back on resize', 'info')
-
-    this.store.ensureWorkspace('api-gateway')
-    const d = this.store.newChat({ title: 'endpoint /v2/users', agent: 'build' })
-    d.user('add pagination to the listing')
-    d.assistant([
-      textPart('Done, with `cursor` + `limit`. I return a diff.'),
-      toolPart({ name: 'edit', title: 'src/routes/users.js', status: 'ok', meta: '+8 -2' }),
-    ])
-
-    this.store.ensureWorkspace('decail')
-    this.store.activate(0)
+  /**
+   * The backend notifies: every event (except a transient notice) repaints,
+   * and the spinner timer follows the busy state of the chats.
+   */
+  onBackend = (ev) => {
+    if (ev.type === 'notice') {
+      this.showToast(ev.text, ev.kind)
+      return
+    }
+    this.scheduleRender()
+    this.ensureTimer()
   }
 
   enableMouse() {
@@ -156,6 +151,8 @@ export class App {
     if (this.timer) clearInterval(this.timer)
     this.in.off('data', this.onData)
     this.out.off?.('resize', this.onResize)
+    // the turns in course stop with the frontend that was watching them
+    this.backend.close()
     this.in.pause?.()
     if (this.in.isTTY && this.in.setRawMode) this.in.setRawMode(false)
     this.disableMouse()
@@ -165,6 +162,9 @@ export class App {
   quit() {
     this.destroy()
     if (this.onQuit) this.onQuit()
+    // ^c closes THIS frontend: the backend keeps running in the background
+    // (the engine turns keep going), until `deca.js backend stop`
+    console.log('the backend keeps running — "node bin/deca.js backend stop" stops it')
     process.exit(0)
   }
 
@@ -185,35 +185,6 @@ export class App {
   scheduleRender() {
     if (!this.running) return
     this.render()
-  }
-
-  emit() {
-    this.scheduleRender()
-    // when the AI lands a tool result, guide messages go out with it
-    this.flushHintsOnTool()
-    this.ensureTimer()
-  }
-
-  /** A guide message goes out as soon as a tool result lands */
-  flushHintsOnTool() {
-    const chat = this.store.active
-    if (!chat || !chat.busy) return
-    const last = chat.messages[chat.messages.length - 1]
-    if (!last || last.role !== 'assistant') return
-    let done = 0
-    for (const p of last.parts) {
-      if (p.type === 'tool' && p.status !== 'pending' && p.status !== 'running') done++
-    }
-    if (this._toolMsgId !== last.id) {
-      // first time we see this message: it becomes the starting point
-      this._toolMsgId = last.id
-      this._toolDone = done
-      return
-    }
-    if (done > this._toolDone) {
-      this._toolDone = done
-      if (this.pending.some((p) => p.chatId === chat.id && p.kind === 'hint')) this.flushHints(chat)
-    }
   }
 
   /** Spinner timer while streaming */
@@ -268,7 +239,7 @@ export class App {
     this.msgView = this.msgRender ? this.msgRender.view : null
     renderStatus(s, t, layout.status, {
       streaming: !!chat?.busy,
-      label: this.statusText,
+      label: this.store.status.text,
       spinner: this.frame,
     })
 
@@ -294,7 +265,7 @@ export class App {
 
     // pending messages of the active chat: two notification windows at the top
     // (guides top left, queue top right), without mixing into the history
-    const pendItems = this.pending.filter((p) => p.chatId === chat?.id)
+    const pendItems = this.backend.pendingFor(chat?.id)
     const pendGuides = pendItems.filter((p) => p.kind === 'hint')
     const pendQueued = pendItems.filter((p) => p.kind === 'queued')
     if (pendItems.length) {
@@ -328,8 +299,9 @@ export class App {
       cwd: this.shortCwd(),
       // the theme is no longer shown at the bottom: it lives in the picker (CTRL+G)
       workspace: this.store.workspace?.name,
-      context: this.context ? Math.round(this.context) : undefined,
-      tokens: this.tokens ? formatTokens(this.tokens) : '',
+      // tokens/context come from the backend: it is the one that knows the chats
+      context: this.backend.usage.context ? Math.round(this.backend.usage.context) : undefined,
+      tokens: this.backend.usage.tokens ? formatTokens(this.backend.usage.tokens) : '',
       hoverChip: CHIPS.includes(this.hoverBtn) ? this.hoverBtn : null,
       heldChip: CHIPS.includes(this.heldBtn) ? this.heldBtn : null,
     })
@@ -352,18 +324,12 @@ export class App {
   }
 
   /**
-   * Closes a specific tab (middle click on it in the tab bar). Its pending
-   * messages go out with it: nobody is left waiting on a closed chat.
+   * Closes a specific tab (middle click on it in the tab bar). The backend
+   * drops it: its pending messages go out with it, nobody is left waiting on a
+   * closed chat.
    */
   closeChatById(chatId) {
-    const closed = this.store.closeChat(chatId)
-    if (!closed) {
-      this.showToast('cannot close the last chat', 'warn')
-      return
-    }
-    this.pending = this.pending.filter((p) => p.chatId !== chatId)
-    this.ready = this.ready.filter((p) => p.chatId !== chatId)
-    this.showToast(`chat closed: ${truncate(closed.title, 24)}`, 'ok')
+    this.backend.closeChat(chatId)
   }
 
   shortCwd() {
@@ -380,18 +346,9 @@ export class App {
     return this.store.active
   }
 
+  /** Status line text (the backend owns it: every frontend sees the same) */
   setStatus(text, kind = 'info') {
-    this.statusText = text
-    this.store.status = { text, kind }
-    this.scheduleRender()
-  }
-
-  estimateTokens() {
-    let chars = 0
-    const chat = this.store.active
-    if (chat) for (const m of chat.messages) chars += JSON.stringify(m.parts).length
-    this.tokens = Math.round((this.tokens * 0.4) + (chars / 4) * 0.6)
-    this.context = Math.min(100, (chars / 32000) * 100)
+    this.backend.setStatus(text, kind)
   }
 
   // ------------------------------------------------------------------ input
@@ -426,12 +383,10 @@ export class App {
     // ⏎ completes the command/file you are typing, and when a valid command
     // is left it runs it right away.
     if (this.popup && this.popup.items.length && name === 'enter') {
-      this.applyPopup()
-      const text = this.buffer.value.trim()
       // if completing leaves a full command it runs right away ("/workspace be"
       // completes to an existing workspace and switches to it); when it still
       // carries an empty <placeholder> you get to type it
-      if (this.commandFor(text)) this.submit()
+      this.applyPopupRow(this.popup.index)
       return
     }
     if (this.popup && this.popup.items.length) {
@@ -490,11 +445,7 @@ export class App {
           return
         }
         // the turn of the chat being viewed is interrupted
-        const turn = this.store.active?.token || this.token
-        if (turn) {
-          turn.abort()
-          this.setStatus('interrupted', 'warn')
-        }
+        this.backend.interrupt(this.store.active?.id)
         return
       case 'enter':
         return this.submit()
@@ -565,7 +516,7 @@ export class App {
 
   afterEdit() {
     this.updatePopup()
-    this.estimateTokens()
+    this.backend.estimateUsage()
     this.scheduleRender()
   }
 
@@ -626,7 +577,7 @@ export class App {
     const ov = this.store.overlay
     if (ov && ov.items && ov.items.length) {
       const zone = this.overlayZones.find((z) => ev.y === z.y && ev.x >= z.x && ev.x < z.x + z.w)
-      if (zone && zone.index !== ov.index) {
+      if (zone && !zone.ruta && zone.index !== ov.index) {
         ov.index = zone.index
         this.previewThemeAt(ov.index)
         this.previewModelAt(ov.index)
@@ -750,20 +701,44 @@ export class App {
     // --- hover: follow the mouse across tabs and messages ---------------------
     if (ev.action === 'move') return this.onHover(ev)
 
+    // --- dialog open: the wheel belongs to the dialog ---------------------------
+    // over the box it walks the list and, at the end, it stays there (a menu
+    // never lets the scroll reach the history behind, nor does it close by
+    // itself). Scrolling over the dimmed background closes it, like esc.
+    if (this.store.overlay && (ev.button === 'wheelUp' || ev.button === 'wheelDown')) {
+      const ov = this.store.overlay
+      const r = ov.rect
+      const inside = r && ev.x >= r.x && ev.x < r.x + r.w && ev.y >= r.y && ev.y < r.y + r.h
+      if (inside) {
+        if (scrollOverlay(ov, ev.button === 'wheelUp' ? -1 : 1, this.size.h)) {
+          // walking the list moves the marker: the previews go with it
+          this.previewThemeAt(ov.index)
+          this.previewModelAt(ov.index)
+          this.scheduleRender()
+        }
+      } else {
+        this.overlayCancel()
+      }
+      return
+    }
+
     // --- autocompletion popup: wheel and click on the rows --------------------
     if (this.popup && this.popup.items.length) {
-      // wheel over the popup -> moves the selection
-      if (ev.button === 'wheelUp' && ev.y <= this.currentLayout().status.y - 1 && ev.y > this.currentLayout().messages.y) {
-        return movePopup(this.popup, -1)
-      }
-      if (ev.button === 'wheelDown' && ev.y <= this.currentLayout().status.y - 1 && ev.y > this.currentLayout().messages.y) {
-        return movePopup(this.popup, 1)
+      // the wheel over the popup scrolls the LIST (↑↓ move the selection)
+      if (ev.button === 'wheelUp' || ev.button === 'wheelDown') {
+        const r = this.popup.rect
+        const inside = r && ev.x >= r.x && ev.x < r.x + r.w && ev.y >= r.y && ev.y < r.y + r.h
+        if (inside) {
+          scrollPopup(this.popup, ev.button === 'wheelUp' ? -1 : 1, popupVisibleRows(this.currentLayout(), this.popup.items.length))
+          this.scheduleRender()
+          return
+        }
       }
       if (ev.action === 'down' && ev.button === 'left') {
         const zone = this.popupZones.find((z) => ev.y === z.y && ev.x >= z.x && ev.x < z.x + z.w)
         if (zone) {
-          this.popup.index = zone.index
-          this.applyPopup()
+          // a click runs the command too (unless it still needs its argument)
+          this.applyPopupRow(zone.index)
           return
         }
       }
@@ -828,6 +803,13 @@ export class App {
     if (this.store.overlay) {
       const ov = this.store.overlay
       const zone = this.overlayZones.find((z) => ev.y === z.y && ev.x >= z.x && ev.x < z.x + z.w)
+      // a click on the path line of the browser: the cursor goes there to edit
+      if (zone && zone.ruta && ov.type === 'cd' && ev.action === 'down') {
+        ov.edit = true
+        ov.input.end()
+        this.scheduleRender()
+        return
+      }
       // right click over a workspace: menu with rename · color · close
       if (ev.button === 'right' && ov.type === 'workspaces') {
         if (zone) {
@@ -863,7 +845,9 @@ export class App {
           this.sessionOpen((ov.items || [])[ov.index])
           this.store.closeOverlay()
         } else if (ov.type === 'workspaces') {
-          this.workspaceOpen((ov.items || [])[ov.index])
+          const item = (ov.items || [])[ov.index]
+          if (item && item.nuevo) return this.openWorkspacePath()
+          this.workspaceOpen(item)
           this.store.closeOverlay()
         } else if (ov.type === 'cd') {
           this.cdEnter(ov.index)
@@ -1013,7 +997,7 @@ export class App {
     if (!chat) return
     chat.scroll = Math.max(0, chat.scroll + delta)
     if (delta < 0) chat.follow = true
-    this.estimateTokens()
+    this.backend.estimateUsage()
     this.scheduleRender()
   }
 
@@ -1050,8 +1034,7 @@ export class App {
   }
 
   newChat() {
-    const chat = this.store.newChat({ title: 'new chat', agent: this.store.agent })
-    chat.system('new tab — type to start', 'info')
+    const chat = this.backend.newChat({ title: 'new chat', agent: this.store.agent, notice: 'new tab — type to start' })
     this.buffer.value = ''
     this.buffer.scrollY = 0
     this.inputLines = 1
@@ -1062,8 +1045,7 @@ export class App {
   }
 
   clearChat() {
-    const chat = this.store.active
-    chat?.clear()
+    this.backend.clearChat(this.store.active?.id)
     this.setStatus('history cleared', 'ok')
   }
 
@@ -1160,10 +1142,25 @@ export class App {
     const head = cps.slice(0, this.popup.start).join('')
     const tail = cps.slice(this.buffer.cx).join('')
     const insert = (this.popup.kind === 'files' ? '@' : '') + item.label + ' '
-    this.buffer.lines[this.buffer.cy] = head + insert + tail
+    // setLine (not a bare assignment): otherwise the box keeps painting the
+    // text of the previous render until you type something else
+    this.buffer.setLine(this.buffer.cy, head + insert + tail)
     this.buffer.cx = (head + insert).length
     this.popup = null
     this.afterEdit()
+  }
+
+  /**
+   * Applies the row of the popup, whether it comes from the keyboard or from
+   * a click. If completing leaves a whole command it runs right away: one with
+   * a <placeholder> is left written (you still have to fill the argument in).
+   */
+  applyPopupRow(index) {
+    if (!this.popup || !this.popup.items.length) return
+    this.popup.index = index
+    this.applyPopup()
+    const text = this.buffer.value.trim()
+    if (this.commandFor(text)) this.submit()
   }
 
   // ------------------------------------------------------------------ overlays
@@ -1296,6 +1293,7 @@ export class App {
       items: [
         { label: 'rename', desc: 'change the workspace name' },
         { label: 'color', desc: 'pick another color' },
+        { label: 'path', desc: ws.path ? shortPath(ws.path) : 'choose its folder' },
         {
           label: 'close',
           desc: this.store.chatsFor(ws.id).length
@@ -1312,6 +1310,7 @@ export class App {
     if (!item || !ov) return
     if (item.label === 'rename') return this.openWsRename({ wsId: ov.wsId })
     if (item.label === 'color') return this.openWsColors({ wsId: ov.wsId })
+    if (item.label === 'path') return this.openWorkspacePath(ov.wsId)
     if (item.label === 'close') return this.wsClose({ wsId: ov.wsId })
   }
 
@@ -1335,13 +1334,9 @@ export class App {
   /** Closes the selected chat and keeps the list open */
   sessionClose(item) {
     if (!item || item.nuevo) return
-    const closed = this.store.closeChat(item.chatId)
-    if (!closed) {
-      this.showToast('cannot close the last chat', 'warn')
-      return
-    }
+    const closed = this.backend.closeChat(item.chatId)
+    if (!closed) return
     this.store.openOverlay(this.sessionsOverlay())
-    this.showToast(`chat closed: ${truncate(closed.title, 24)}`, 'ok')
     this.render()
   }
 
@@ -1375,27 +1370,26 @@ export class App {
   /** Builds the workspaces dialog */
   workspaceOverlay() {
     const active = this.store.activeWorkspace
-    const items = this.store.workspaces.map((w) => ({
-      label: w.name,
-      desc: `${this.store.chatsFor(w.id).length} ${this.store.chatsFor(w.id).length === 1 ? 'chat' : 'chats'}${w.id === active ? ' · current' : ''}`,
-      color: w.color,
-      wsId: w.id,
-    }))
-    items.push({ label: '+ new workspace', desc: `it will be named ws-${this.store.workspaces.length + 1}`, nuevo: true })
+    const items = this.store.workspaces.map((w) => {
+      const n = this.store.chatsFor(w.id).length
+      const ruta = w.path ? ` ${shortPath(w.path)}` : ' without a path yet'
+      return {
+        label: w.name,
+        desc: `${ruta} · ${n} ${n === 1 ? 'chat' : 'chats'}${w.id === active ? ' · current' : ''}`,
+        color: w.color,
+        wsId: w.id,
+      }
+    })
+    items.push({ label: '+ new workspace', desc: 'choose its folder', nuevo: true })
     const index = Math.max(0, this.store.workspaces.findIndex((w) => w.id === active))
     return { type: 'workspaces', minWidth: 52, index, scrollTop: 0, items }
   }
 
-  /** Switches to the selected workspace (or creates a new one) */
+  /** Switches to the selected workspace (a new one first asks for its folder) */
   workspaceOpen(item) {
     if (!item) return
     if (item.nuevo) {
-      const name = `ws-${this.store.workspaces.length + 1}`
-      const ws = this.store.ensureWorkspace(name)
-      if (!this.store.activeChats.length) {
-        this.newChat().system(`workspace ${ws.name} created`, 'info')
-      }
-      this.setStatus(`workspace ${ws.name}`, 'ok')
+      this.openWorkspacePath()
       return
     }
     const ws = this.store.workspaces.find((w) => w.id === item.wsId)
@@ -1408,14 +1402,61 @@ export class App {
     this.setStatus(`workspace ${ws.name}`, 'ok')
   }
 
+  /** Opens the folder browser to choose the path of a workspace */
+  openWorkspacePath(wsId = null) {
+    const ws = wsId ? this.store.workspaces.find((w) => w.id === wsId) : null
+    this.store.openOverlay(
+      this.cdOverlay(this.store.cwd, 0, {
+        purpose: 'ws',
+        wsId: ws ? ws.id : null,
+        title: ws ? `path of ${ws.name}` : 'new workspace',
+      }),
+    )
+    this.setStatus(ws ? `path of ${ws.name}` : 'choose the folder of the new workspace', 'info')
+  }
+
+  /**
+   * Applies the chosen folder to a workspace: editing an existing one, or
+   * creating a new one named after the folder (the basename of the path).
+   */
+  elegirRutaWorkspace(dir, ov = {}) {
+    if (!dir) return
+    const nombre = nombreDesdeRuta(dir)
+    if (ov.wsId) {
+      const ws = this.store.setWorkspacePath(ov.wsId, dir)
+      if (ws) {
+        this.showToast(`path of ${ws.name}: ${shortPath(dir)}`, 'ok')
+        this.store.closeOverlay()
+        this.setStatus(shortPath(dir), 'ok')
+      }
+      return
+    }
+    // new: the name comes from the folder, and if it is taken it gets a suffix
+    let name = nombre
+    let n = 2
+    while (this.store.workspaces.some((w) => w.name === name)) name = `${nombre}-${n++}`
+    const ws = this.store.ensureWorkspace(name, dir)
+    if (!this.store.activeChats.length) {
+      this.newChat().system(`workspace ${ws.name} — ${shortPath(dir)}`, 'info')
+    }
+    this.showToast(`workspace ${ws.name} — ${shortPath(dir)}`, 'ok')
+    this.store.closeOverlay()
+    this.setStatus(`workspace ${ws.name}`, 'ok')
+  }
+
   /** Opens the folder browser in the current directory */
   openCd() {
     this.cwdBefore = this.store.cwd
     this.store.openOverlay(this.cdOverlay(this.store.cwd, 0))
   }
 
-  /** Builds the folder dialog for a directory */
-  cdOverlay(dir, index = 0) {
+  /**
+   * Builds the folder dialog for a directory. `extra` carries the purpose when
+   * the same browser is used to choose the path of a workspace:
+   * `{purpose:'ws'}` creates one and `{purpose:'ws', wsId}` edits that one
+   * (in that mode nothing chdirs: the workspace path is only a label).
+   */
+  cdOverlay(dir, index = 0, extra = {}) {
     const items = []
     const parent = parentDir(dir)
     if (parent) items.push({ label: '../', desc: 'go up one level', dir: parent })
@@ -1427,14 +1468,65 @@ export class App {
       })
     }
     if (items.length === 1) items.push({ label: '.', desc: 'there are no folders here', dir, noop: true })
+    const input = new TextBuffer(dir)
+    input.end()
     return {
       type: 'cd',
       minWidth: 52,
       index,
       scrollTop: 0,
       path: shortPath(dir),
+      ruta: dir, // absolute: what the path line goes back to on every move
+      edit: false, // typing puts the focus in the path line
+      input,
       items,
+      ...extra,
     }
+  }
+
+  /** Reopens the browser on `dir`, keeping the purpose it was opened with */
+  cdRefresh(dir, index = 0) {
+    const ov = this.store.overlay
+    const extra = ov && ov.purpose ? { purpose: ov.purpose, wsId: ov.wsId } : {}
+    this.store.openOverlay(this.cdOverlay(dir, index, extra))
+  }
+
+  /**
+   * The path line follows the browser: every move shows the folder it is on
+   * (typing takes the focus away from the walk until ⏎ or esc bring it back).
+   */
+  cdSyncInput(ov) {
+    if (!ov || ov.type !== 'cd' || !ov.input) return
+    ov.edit = false
+    const item = (ov.items || [])[ov.index]
+    ov.input.value = item && item.dir ? item.dir : ov.ruta
+  }
+
+  /**
+   * Moves the browser to whatever the path line says (typed or pasted). It
+   * complains when it is not an existing folder. Choosing the path of a
+   * workspace does not chdir: the app cwd is its own thing.
+   */
+  cdGoTo(texto) {
+    const ov = this.store.overlay
+    if (!ov || ov.type !== 'cd') return
+    // walking inside a workspace only sets the point the browser is on: the
+    // cwd of the app does not move (choosing a path is not changing folders)
+    const eligiendo = ov.purpose === 'ws'
+    const abs = toAbsDir(texto, eligiendo ? ov.ruta : this.store.cwd)
+    if (!abs) return
+    if (!isDir(abs)) {
+      this.showToast(`no such folder: ${String(texto).trim()}`, 'err')
+      return
+    }
+    if (!eligiendo) {
+      // the chdir happens where the state lives (the daemon when there is one)
+      Promise.resolve(this.backend.chdir(abs)).then((cwd) => {
+        if (!cwd) this.showToast(`cannot enter: ${String(texto).trim()}`, 'err')
+      })
+    }
+    this.cdRefresh(abs, 0)
+    this.setStatus(shortPath(abs), 'ok')
   }
 
   /** Enters the selected folder and refreshes the list */
@@ -1443,16 +1535,26 @@ export class App {
     if (!ov || ov.type !== 'cd') return
     const item = (ov.items || [])[index]
     if (!item || item.noop) return
-    try {
-      process.chdir(item.dir)
-      this.store.cwd = process.cwd()
-      const fresh = this.cdOverlay(item.dir, 0)
-      this.store.openOverlay(fresh)
-      this.render()
+    if (ov.purpose === 'ws') {
+      // sin chdir: la carpeta de la app no se mueve por elegir una ruta
+      this.cdRefresh(item.dir, 0)
       return
-    } catch (err) {
-      this.showToast(`cannot enter: ${err.message}`, 'err')
     }
+    // the chdir happens where the state lives (the daemon when there is one)
+    Promise.resolve(this.backend.chdir(item.dir)).then((cwd) => {
+      if (cwd) this.cdRefresh(item.dir, 0)
+      else this.showToast(`cannot enter: ${item.dir}`, 'err')
+    })
+  }
+
+  /**
+   * Chooses the folder the browser is on for a workspace (⇥ when the browser
+   * was opened to pick one). Walking around first is fine: ⏎ enters folders.
+   */
+  wsElegirAqui() {
+    const ov = this.store.overlay
+    if (!ov || ov.type !== 'cd' || ov.purpose !== 'ws') return
+    this.elegirRutaWorkspace(ov.ruta, ov)
   }
 
   /** Applies a theme in preview mode (without closing the picker) */
@@ -1484,15 +1586,62 @@ export class App {
     if (ev.name === 'enter' && (ev.alt || ev.shift || ev.ctrl)) return
     // renaming a workspace: everything you type goes into its name
     if (ov.type === 'ws-rename') return this.onRenameKey(ev)
+    // ⇥ in the folder browser: always chooses the folder the browser is on
+    // (walking with ⏎ or with the arrows comes first: this is "this one")
+    if (ov.type === 'cd' && ev.name === 'tab') {
+      ov.edit = false
+      if (ov.purpose === 'ws') this.wsElegirAqui()
+      this.scheduleRender()
+      return
+    }
+    // --- in the folder browser the path line is a text box ------------------
+    // typing (or pasting) replaces the whole path: it is a path field. The
+    // arrows leave the line and walk the list again, which the line follows
+    if (ov.type === 'cd') {
+      if (ev.name === 'escape' && ov.edit) {
+        ov.edit = false
+        ov.input.value = ov.ruta // back to where the browser is
+        this.scheduleRender()
+        return
+      }
+      if (ev.name === 'enter' && ov.edit) {
+        this.cdGoTo(ov.input.value)
+        return
+      }
+      if (ev.text && !ev.ctrl && !ev.alt) {
+        // the first character starts on a clean field
+        if (!ov.edit) ov.input.value = ''
+        ov.edit = true
+        ov.input.insert(ev.text.replace(/[\r\n]/g, ''))
+        this.scheduleRender()
+        return
+      }
+      if (ov.edit) {
+        if (ev.name === 'backspace') ov.input.backspace()
+        else if (ev.name === 'delete') ov.input.del()
+        else if (ev.name === 'left') ov.input.moveLeft()
+        else if (ev.name === 'right') ov.input.moveRight()
+        else if (ev.name === 'home') ov.input.home()
+        else if (ev.name === 'end') ov.input.end()
+        else if (!['up', 'down', 'pageup', 'pagedown'].includes(ev.name)) return
+        else ov.edit = false // the arrows leave the line (the switch below moves)
+        this.scheduleRender()
+        return
+      }
+    }
     // in the sessions picker, "x" closes the selected chat
     if (ov.type === 'sessions' && (ev.name === 'x' || ev.text === 'x')) {
       this.sessionClose(items[ov.index])
       return
     }
-    // in the workspace picker: r rename · c color · x close the selected one
+    // in the workspace picker: r rename · c color · p path · x close the selected one
     if (ov.type === 'workspaces') {
       if (ev.name === 'r' || ev.text === 'r') return this.openWsRename(items[ov.index])
       if (ev.name === 'c' || ev.text === 'c') return this.openWsColors(items[ov.index])
+      if (ev.name === 'p' || ev.text === 'p') {
+        const item = items[ov.index]
+        return this.openWorkspacePath(item && item.wsId ? item.wsId : null)
+      }
       if (ev.name === 'x' || ev.text === 'x') return this.wsClose(items[ov.index])
     }
     switch (ev.name) {
@@ -1516,6 +1665,8 @@ export class App {
       case 'pagedown': {
         const delta = ev.name === 'up' ? -1 : ev.name === 'down' ? 1 : ev.name === 'pageup' ? -5 : 5
         moveOverlay(ov, delta)
+        // the path line follows the walk (that is how it fills itself in)
+        if (ov.type === 'cd') this.cdSyncInput(ov)
         this.previewThemeAt(ov.index)
         this.previewModelAt(ov.index)
         this.scheduleRender()
@@ -1523,7 +1674,8 @@ export class App {
       }
       case 'enter':
         if (ov.type === 'cd') {
-          this.cdEnter(ov.index)
+          if (ov.edit) this.cdGoTo(ov.input.value)
+          else this.cdEnter(ov.index)
           return
         }
         if (ov.type === 'ws-colors') {
@@ -1553,7 +1705,11 @@ export class App {
           return
         }
         if (ov.type === 'workspaces') {
-          this.workspaceOpen(items[ov.index])
+          const item = items[ov.index]
+          // a new workspace asks for its folder: the browser REPLACES the
+          // picker (it must not be closed right away)
+          if (item && item.nuevo) return this.openWorkspacePath()
+          this.workspaceOpen(item)
           this.store.closeOverlay()
           return
         }
@@ -1584,41 +1740,7 @@ export class App {
 
   // ------------------------------------------------------------------ sending
 
-  /** The tab title is deduced from the first user message */
-  deduceTitle(chat, text) {
-    if (chat.messages.filter((m) => m.role === 'user').length === 0) {
-      chat.title = truncate(text.split('\n')[0], 24)
-    }
-  }
-
-  /**
-   * Sends a message right away: it enters the history and gets answered as soon
-   * as the AI is free (when it is busy, right after its turn).
-   * `record: false` to not save it again in the prompt history.
-   */
-  sendNow(text, chat, record = true) {
-    if (!chat) return
-    if (record) {
-      this.history.push(text)
-      this.historyIndex = -1
-    }
-    this.deduceTitle(chat, text)
-    chat.user(text)
-    this.ready.push({ text, chatId: chat.id })
-    this.dispatchNext()
-    this.scheduleRender()
-  }
-
-  /** Takes a pending item out of the panel and sends it now ("send now") */
-  sendNowItem(item) {
-    if (!item) return
-    this.pending = this.pending.filter((p) => p !== item)
-    const chat = this.store.chats.find((c) => c.id === item.chatId) || this.store.active
-    this.showToast('sent now', 'ok')
-    this.sendNow(item.text, chat, false)
-  }
-
-  /** ^⏎: queued message. When the AI is busy it waits; otherwise it goes out now. */
+  /** ^⏎ goes to the backend: it queues it or sends it now, as it must */
   enqueue() {
     const text = this.buffer.value.trim()
     if (!text) return
@@ -1629,13 +1751,7 @@ export class App {
     this.historyIndex = -1
     const chat = this.store.active
     if (!chat) return
-    if (chat.busy) {
-      this.pending.push({ text, kind: 'queued', chatId: chat.id, at: Date.now() })
-      this.setStatus(this.pendingStatus(), 'warn')
-    } else {
-      // free: it goes out now (the prompt history already has it)
-      this.sendNow(text, chat, false)
-    }
+    this.backend.enqueue(chat.id, text)
     this.scheduleRender()
   }
 
@@ -1689,123 +1805,18 @@ export class App {
     const chat = this.store.active
     if (!chat) return
 
-    this.deduceTitle(chat, text)
-
-    if (chat.busy) {
-      // the AI is busy: guide message, it goes out with a tool result or
-      // when it ends (whichever comes first)
-      this.pending.push({ text, kind: 'hint', chatId: chat.id, at: Date.now() })
-      this.setStatus(this.pendingStatus(), 'warn')
-      this.scheduleRender()
-      return
-    }
-
-    // free: it goes out now (the prompt history already has it)
-    this.sendNow(text, chat, false)
-  }
-
-  /** Processes the already sent messages, one by one (per chat: every tab can
-   * answer at the same time as another) */
-  dispatchNext(skipChatId = null) {
-    if (this.dispatching) return
-    if (!this.ready.length) return
-    this.dispatching = true
-    try {
-      for (let i = 0; i < this.ready.length; ) {
-        const item = this.ready[i]
-        const chat = this.store.chats.find((c) => c.id === item.chatId)
-        if (!chat) {
-          this.ready.splice(i, 1)
-          continue
-        }
-        // its turn goes through elsewhere, or it was just canceled: it keeps waiting
-        if (chat.busy || chat.id === skipChatId) {
-          i++
-          continue
-        }
-        this.ready.splice(i, 1)
-        void this.runTurnFor(chat, item.text)
-      }
-    } finally {
-      this.dispatching = false
-    }
-  }
-
-  /** A reply turn over a chat (AI engine) */
-  async runTurnFor(chat, text) {
-    const token = new Token()
-    this.token = token
-    chat.token = token
-    chat.setBusy(true)
-    this.ensureTimer()
-    this.estimateTokens()
+    // the text goes to the backend: it decides between sending it right away
+    // or leaving it as a GUIDE while the AI is busy (it then goes out with the
+    // next tool result or when the turn ends)
+    this.backend.send(chat.id, text)
     this.scheduleRender()
-
-    try {
-      await runTurn(chat, text, this, token)
-    } catch (err) {
-      chat.system('error: ' + err.message, 'error')
-    }
-
-    chat.setBusy(false)
-    chat.token = null
-    if (this.token === token) this.token = null
-    this.estimateTokens()
-    this.ensureTimer()
-    this.scheduleRender()
-
-    // when it has been interrupted, nothing else goes out: pending ones stay put
-    if (token.aborted) {
-      this.dispatchNext(chat.id)
-      return
-    }
-    this.onTurnEnd(chat)
-    this.dispatchNext()
-  }
-
-  /**
-   * The AI ends on its own: guide messages ALL go out at once and queued ones
-   * one by one (never on a cancellation).
-   */
-  onTurnEnd(chat) {
-    this.flushHints(chat)
-    const next = this.pending.find((p) => p.chatId === chat.id && p.kind === 'queued')
-    if (next) {
-      this.pending = this.pending.filter((p) => p !== next)
-      chat.user(next.text)
-      this.ready.push({ text: next.text, chatId: chat.id })
-    }
-  }
-
-  /** Guide messages all go out at once */
-  flushHints(chat) {
-    const hints = this.pending.filter((p) => p.chatId === chat.id && p.kind === 'hint')
-    if (!hints.length) return
-    this.pending = this.pending.filter((p) => !hints.includes(p))
-    for (const h of hints) {
-      chat.user(h.text)
-      this.ready.push({ text: h.text, chatId: chat.id })
-    }
-    this.showToast(hints.length === 1 ? 'hint sent' : `${hints.length} hints sent`, 'ok')
   }
 
   // ------------------------------------------------------------------ pending
 
   /** Pending messages of the active chat (what the windows draw) */
   pendingItems() {
-    const chat = this.store.active
-    return this.pending.filter((p) => p.chatId === chat?.id)
-  }
-
-  /** Text for the status line: how many guides and queued are waiting */
-  pendingStatus() {
-    const items = this.pendingItems()
-    const guides = items.filter((p) => p.kind === 'hint').length
-    const queued = items.filter((p) => p.kind === 'queued').length
-    const parts = []
-    if (guides) parts.push(`${guides} guide${guides === 1 ? '' : 's'}`)
-    if (queued) parts.push(`${queued} queued`)
-    return parts.join(' · ') || 'nothing pending'
+    return this.backend.pendingFor(this.store.active?.id)
   }
 
   /** Click over one of the pending windows */
@@ -1838,24 +1849,15 @@ export class App {
       this.scheduleRender()
       return
     }
-    this.sendNowItem(item)
+    // "send now": it leaves the panel and the backend delivers it right away
+    this.backend.sendPending(item)
   }
 
   /** Joins the marked queued messages into a single one (guides are never merged) */
   mergeConfirm() {
     const items = this.pendingItems().filter((p) => p.kind === 'queued')
     const chosen = items.filter((_, i) => this.mergeSel.has(i))
-    if (chosen.length >= 2) {
-      const merged = {
-        text: chosen.map((e) => e.text).join('\n'),
-        kind: 'queued',
-        chatId: chosen[0].chatId,
-        at: Date.now(),
-      }
-      this.pending = this.pending.filter((p) => !chosen.includes(p))
-      this.pending.push(merged)
-      this.showToast(`merged ${chosen.length} messages`, 'ok')
-    }
+    if (chosen.length >= 2) this.backend.mergeQueued(chosen[0].chatId, chosen)
     this.mergeMode = false
     this.mergeSel.clear()
     this.scheduleRender()
@@ -1885,16 +1887,10 @@ export class App {
     const msg = chat?.messages.find((m) => m.id === this.msgActionId)
     if (!chat || !msg) return
     if (item.label === 'revert') {
-      if (chat.busy) chat.token?.abort()
-      const removed = chat.revertTo(msg.id)
-      this.showToast(removed ? `reverted ${removed} message${removed === 1 ? '' : 's'}` : 'nothing to revert', removed ? 'ok' : 'warn')
-      this.setStatus(removed ? `reverted ${removed}` : 'nothing to revert', 'ok')
+      // the backend aborts the turn in course and drops the messages
+      this.backend.revert(chat.id, msg.id)
     } else if (item.label === 'fork') {
-      const upto = chat.messages.findIndex((m) => m.id === msg.id)
-      const forked = this.store.forkChat(chat, msg.id)
-      forked.title = truncate(`${chat.title} fork`, 26)
-      this.showToast(`forked ${upto + 1} messages`, 'ok')
-      this.setStatus(`fork: ${forked.title}`, 'ok')
+      this.backend.fork(chat.id, msg.id)
     } else if (item.label === 'copy') {
       const text = msg.parts.map((p) => p.text || '').join('\n').replace(/\s+$/, '')
       const result = this.copier(text, this.out)

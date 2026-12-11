@@ -49,8 +49,11 @@ export class Store {
 
   // --- workspaces --------------------------------------------------------
 
-  /** Creates a workspace (if missing) and activates it. Returns the workspace. */
-  ensureWorkspace(name) {
+  /**
+   * Creates a workspace (if missing) and activates it. Returns the workspace.
+   * `path` is the folder of the PC it stands for (null: none chosen yet).
+   */
+  ensureWorkspace(name, path = null) {
     const clean = String(name).trim().replace(/\s+/g, '-').toLowerCase()
     let ws = this.workspaces.find((w) => w.name === clean)
     if (!ws) {
@@ -58,10 +61,20 @@ export class Store {
         id: `ws-${++wsCounter}`,
         name: clean,
         color: WORKSPACE_COLORS[this.workspaces.length % WORKSPACE_COLORS.length],
+        path: path || null,
       }
       this.workspaces.push(ws)
     }
     this.activeWorkspace = ws.id
+    this.emit('workspace')
+    return ws
+  }
+
+  /** Changes the folder of a workspace (the name does not move with it) */
+  setWorkspacePath(id, path) {
+    const ws = this.workspaces.find((w) => w.id === id)
+    if (!ws) return null
+    ws.path = String(path || '') || null
     this.emit('workspace')
     return ws
   }

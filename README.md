@@ -8,10 +8,11 @@ themes where **every element has its own color**, colored workspaces and
 several chats in tabs.
 
 ```bash
-node bin/deca.js                 # start
+node bin/deca.js                 # start (the backend goes to the background)
 node bin/deca.js --theme=nord    # start with another theme
 node bin/deca.js --256           # for terminals without truecolor
-node scripts/test.js             # 113 interaction tests
+node bin/deca.js backend stop    # stop the background backend
+npm test                         # 131 TUI tests + 12 daemon tests
 node scripts/render-test.js --overlay=themes   # see one frame without a TTY
 ```
 
@@ -93,7 +94,7 @@ opens the picker and the mode one toggles `build`/`plan`.
 | click outside | of a dialog: it closes (as `esc`, the preview comes back) |
 | click | on the top tab |
 | click | on the workspace name (top left): workspace picker |
-| right click | on a workspace of the `/workspace` picker: rename · color · close menu |
+| right click | on a workspace of the `/workspace` picker: rename · color · path · close menu |
 | click | on the `provider/model` chip: model picker |
 | click | on the mode chip: toggles `build` / `plan` |
 | click | on an own message: **revert · fork · copy** menu |
@@ -111,20 +112,26 @@ have and which one is the current one:
 
 ```
  ╭ workspaces ─────────────────────────────────── 3 ╮
- │  ❯ ■ decail              3 chats · current      │
- │    ■ api-gateway         1 chat                 │
- │    + new workspace       it will be named ws-3  │
- │   ↑↓ move   ⏎ switch   r rename   c color   x close   esc exit │
+ │  ❯ ■ decail              ~/my/project · 3 chats · current   │
+ │    ■ api-gateway         without a path yet · 1 chat        │
+ │    + new workspace       choose its folder                  │
+ │   ↑↓ move   ⏎ switch   r rename   c color   p path   x close  esc exit │
  ╰─────────────────────────────────────────────────╯
 ```
 
-- `⏎` switches to that workspace; the last element creates a new one (`ws-N`)
+- `⏎` switches to that workspace; the last element **asks for its folder**
+  (see `/cd` below) instead of inventing a `ws-N` name
 - **`r`** renames the selected one (an inline editor opens: type the name,
   `⏎` saves, `esc` cancels; the name is slugged like the rest and must be unique)
 - **`c`** picks another color (the palette of workspaces); you come back to the
   picker on the same one
+- **`p`** (or *path* in the menu) chooses the **folder of the PC** the workspace
+  stands for: the new name comes from the last segment of the path
+  (`~/my/project` → `project`), and if it is taken it gets a suffix (`project-2`).
+  The name can still be changed afterwards with `r`: the path is the label of the
+  workspace, the name is its display name
 - **`x`** closes it: only when it has no chats and it is not the last one
-- **right click** over a row opens the same three options as a menu (no need
+- **right click** over a row opens the same options as a menu (no need
   for the keyboard)
 - `/workspace api-gateway` still works directly, without opening the picker,
   and `/workspace ap` **autocompletes** with the popup: a unique prefix of an
@@ -262,22 +269,32 @@ it (the theme and model pickers preview it, like the arrows). A dialog is
 
 It opens the list where you are, with `../` to go up and the folders of the
 directory (visible ones first, then hidden ones, sorted). Each one says how many
-folders it contains.
+folders it contains. Above the list there is a **path line**: it fills itself in
+as you walk and it can also be typed or pasted.
 
 ```
  ╭ folders ~/my/project ───────────────────── 6 ╮
- │  ❯ ../                    go up one level      │
- │    bin/                   empty                │
- │    scripts/               empty                │
- │    src/                   4 folders            │
- │    themes/                empty                │
- │    .git/                  6 folders            │
- │   ↑↓ move   ⏎ enter   esc close               │
- ╰────────────────────────────────────────────────╯
+ │  path: ~/my/project/src                          │
+ │  ❯ ../                    go up one level        │
+ │    bin/                   empty                  │
+ │    scripts/               empty                  │
+ │    src/                   4 folders              │
+ │    themes/                empty                  │
+ │    .git/                  6 folders              │
+ │   ↑↓ move   type the path   ⏎ enter   esc close   │
+ ╰─────────────────────────────────────────────────╯
 ```
 
 - `⏎` (or a click) enters the folder and refreshes the list, so you can keep
-  going down
+  going down: the path line follows the folder you are pointing at
+- **typing** puts the cursor in the path line (the first character replaces the
+  whole path, it is a path field): `⏎` goes to what it says — `~/…` and relative
+  paths work — and it warns you when the folder does not exist
+- a **click on the path line** drops the cursor there to edit it, and `esc`
+  leaves it (a second `esc` closes the browser)
+- when the browser is choosing the **path of a workspace** the hint says
+  `↑↓ move   ⏎ enter   ⇥ choose`: walking around does not move the folder of the
+  app, it only moves the point of the browser, and `⇥` chooses the one it is on
 - `esc` closes the browser; when you end up somewhere else it says so in the
   chat and changes the path shown in the bottom bar
 
@@ -293,8 +310,14 @@ The result is seen **before** choosing:
 
 ## Workspaces
 
-Every workspace has a name and a color (assigned in order from
-`WORKSPACE_COLORS` in `src/state/store.js`). The tab bar only shows the chats
+Every workspace has a **name**, a **color** (assigned in order from
+`WORKSPACE_COLORS` in `src/state/store.js`) and a **path**: the folder of the PC
+it stands for. The path is chosen when the workspace is created (or later with
+`p` / *path* in the picker) and the name comes from the last segment of that
+path; the folder of the app (`store.cwd`) is independent: it only changes with
+`/cd`. A workspace with no path yet says so in the picker.
+
+The tab bar only shows the chats
 of the active workspace, and tints them with a **soft shade** of that color
 (never a saturated block):
 
@@ -400,11 +423,124 @@ Included themes: `decail`, `nord`, `dracula`, `gruvbox`, `light`.
 
 ---
 
+## Frontend / backend
+
+The app is split in two halves that ONLY talk through events. The backend
+knows nothing about terminals and the terminal frontend knows nothing about
+AI turns:
+
+```
+ TUI (src/app.js) ──▶ BackendClient (src/backend/client.js) ──socket──▶ daemon
+        ◀── events ─────────        (mirror)                   (src/backend/server.js)
+                                                                       │
+                                                       Backend (src/backend/index.js)
+                                                             │           └──▶ store
+                                                             └──▶ engine (src/ai/)
+```
+
+- **`src/backend/index.js`** — the backend. It owns the state (`store`) and
+  everything that has to do with the AI: sending messages, guides, the queue,
+  interrupting a turn, the token estimate, closing/forking/reverting chats and
+  the demo chats. It never imports the terminal: no ANSI, no keys, no screens.
+  It publishes what happens as **events**:
+
+  | event | meaning |
+  |---|---|
+  | `{type:'change', reason}` | something in the state changed: repaint / push |
+  | `{type:'notice', text, kind}` | a transient message for the user (a toast in the TUI) |
+  | `{type:'turn', phase:'start'\|'end', chatId}` | a reply turn starts or ends |
+
+- **`src/app.js`** — the terminal frontend. Render loop, keyboard, mouse,
+  dialogs, clipboard, toasts. It subscribes with `backend.on(fn)` and turns
+  every key into a backend call (`send`, `enqueue`, `sendPending`,
+  `interrupt`, `closeChat`, `fork`, `revert`, `clearChat`…). Notice of the
+  backend → toast of the TUI; the state is read to paint.
+
+Both halves work in the same process (the tests do exactly that) or in
+separate ones: the transport is the only difference.
+
+## The backend in the background
+
+The backend can also run **as a service**, so it outlives the frontend:
+
+```bash
+node bin/deca.js backend start     # starts it detached, if there is none
+node bin/deca.js                  # starts the TUI: it attaches to that backend
+node bin/deca.js backend status   # is it up? who answers?
+node bin/deca.js backend stop     # it goes away
+```
+
+Starting the terminal is enough: the frontend starts the backend in the
+background by itself if there is none. `^C` closes **this frontend** and
+nothing else: the backend keeps the state in memory (no disk yet) and the
+turns in course keep going. Opening `deca.js` again attaches to that very
+same state.
+
+The pieces:
+
+- **`src/backend/server.js`** — the daemon. One `Backend` served over a UNIX
+  socket (`~/.decail/decail.sock`, override with `DECAIL_SOCKET`), with the
+  log in `~/.decail/decail.log`. It takes over a socket file left behind by a
+  daemon that was killed without cleaning up, and refuses to start when
+  another live one already owns it.
+- **`src/backend/protocol.js`** — what travels: newline-delimited JSON
+  (`hello`, `call`, `store`, `chat`, `set`, `shutdown` → `hello`, `res`, `ev`,
+  `snapshot`). The store is serialized; dates are revived on the other side.
+- **`src/backend/client.js`** — the frontend side. It exposes **exactly** what
+  the App already uses from the backend, so the TUI does not change: it keeps a
+  mirror of the state, paints from it and forwards every data mutation
+  (`store.provider = ...`, `chat.agent = ...`, `activate`, `setTheme`, …),
+  with an optimistic local apply first and the snapshot of the daemon
+  confirming a moment later. **View state never travels**: scroll, selection,
+  the open dialog and expanded tools stay in the frontend and survive every
+  snapshot.
+- **`src/backend/daemon.js`** — start / stop / status (spawn detached, ask it
+  to go away, who answers).
+
+If the daemon dies with a TUI open, the frontend says so once and keeps
+trying to come back every second; when it is up again it re-attaches with one
+notice. A web frontend later only needs the same protocol on the other end of
+the socket (or an HTTP/WS transport in front of it): the events and the calls
+are already the whole API.
+
+`store.overlay` (the open dialog) is the only piece of UI state still living
+inside the store: moving it out of there is a later, independent step.
+
+## Plugging in a real model (the engine seam)
+
+`src/ai/fake.js` is the simulated engine, and the backend is the only one that
+calls it. A real harness just has to expose the same shape:
+
+```js
+{ runTurn(chat, userText, ctx, token), Token }
+```
+
+- `chat` — the chat to stream into (`chat.user`, `chat.assistant`, `chat.system`)
+- `ctx.emit()` — call it after every chunk; `ctx.setStatus(text, kind)` for the status line
+- `token.aborted` — true when a frontend interrupted the turn
+
+and it is handed to the backend at construction time:
+
+```js
+import { Backend } from './src/backend/index.js'
+import { App } from './src/app.js'
+
+const backend = new Backend({ engine: myHarness })
+const app = new App({ backend })     // the same TUI, another engine
+```
+
+Everything else (guides, queue, tabs, render) keeps working untouched.
+
 ## Structure
 
 ```
-bin/deca.js            startup and arguments
-src/app.js             main loop, keyboard, mouse, orchestration
+bin/deca.js            startup and arguments (backend start|stop|status)
+src/backend/index.js   BACKEND: state, turns, engine seam, events (no terminal)
+src/backend/server.js  the daemon: the backend LISTENING on a UNIX socket
+src/backend/client.js  the frontend side: mirror + calls over the socket
+src/backend/protocol.js what travels (newline JSON) + store serializer
+src/backend/daemon.js  lifecycle: start / stop / status of the daemon
+src/app.js             FRONTEND (TUI): main loop, keyboard, mouse, rendering
 src/core/screen.js     cell buffer + diff (it only paints what changes)
 src/core/keys.js       keyboard parser, SGR mouse and bracketed paste
 src/core/ansi.js       escape sequences, colors, box characters
@@ -420,24 +556,11 @@ src/ui/status.js       status line and bottom information bar
 src/ui/overlays.js     dialogs with scroll (themes, help, commands)
 src/ui/toast.js        floating notice (copied / error)
 src/state/*            workspaces, chats, messages and observable store
-src/commands.js        slash commands
+src/commands.js        slash commands of the terminal frontend
 src/ai/fake.js         simulated reply engine (streaming, tools, diffs)
 themes/                colors per element
 scripts/               tests and debugging
 ```
-
-## Plugging in a real model
-
-`src/ai/fake.js` exposes a single function that consumes the chat state:
-
-```js
-await runTurn(chat, userText, { emit, setStatus }, token)
-```
-
-To use a real API you only have to rewrite that file: create messages with
-`chat.assistant(parts)`, keep adding text to `part.text` and call `ctx.emit()`
-after every chunk. `token.aborted` tells you the user pressed `esc`.
-The rest of the UI (scroll, spinner, render) already works on its own.
 
 ## Notes
 

@@ -2,7 +2,7 @@
 // fsdir.js — list the folders of a directory (for the /cd command)
 // ---------------------------------------------------------------------------
 
-import { readdirSync } from 'node:fs'
+import { readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 
 const byName = (a, b) => a.localeCompare(b, 'en', { sensitivity: 'base' })
@@ -50,4 +50,32 @@ export function shortPath(dir) {
   const home = process.env.HOME
   if (home && dir.startsWith(home)) return '~' + dir.slice(home.length)
   return dir
+}
+
+/**
+ * Absolute path of what is typed: expands the `~` and resolves the relative
+ * ones against `base` (or against the cwd). null when nothing is typed.
+ */
+export function toAbsDir(texto, base = process.cwd()) {
+  let s = String(texto || '').trim()
+  if (!s) return null
+  if (s === '~') s = process.env.HOME || s
+  else if (s.startsWith('~/')) s = (process.env.HOME || '') + s.slice(1)
+  return path.resolve(base, s)
+}
+
+/** Is it a directory that exists? */
+export function isDir(dir) {
+  try {
+    return statSync(dir).isDirectory()
+  } catch {
+    return false
+  }
+}
+
+/** Last segment of a path (what names a folder) */
+export function baseName(dir) {
+  const s = String(dir || '').replace(/\/+$/, '')
+  const i = s.lastIndexOf('/')
+  return i === -1 ? s : s.slice(i + 1)
 }

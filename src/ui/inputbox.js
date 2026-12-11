@@ -73,9 +73,22 @@ export function renderInput(screen, t, rect, buf, opts = {}) {
 }
 
 /**
+ * Rows that fit in the popup window: the SAME count as when drawing it (the
+ * wheel needs it to scroll the list, and the render is the only one who knows
+ * how much room there is above the input box).
+ */
+export function popupVisibleRows(layout, total) {
+  const available = Math.max(3, (layout.status.y - 1) - (layout.messages.y + 1))
+  const maxRows = Math.min(8, available)
+  return Math.max(1, Math.min(total, maxRows))
+}
+
+/**
  * Draws the autocompletion popup (`/` commands or `@` files).
  * It is a scrolling window: when there are more items than fit, it moves with
- * ↑↓, with the mouse wheel, and it shows ▴▾ indicators.
+ * ↑↓, with the mouse wheel, and it shows ▴▾ indicators. The rectangle it ends
+ * up occupying is kept in `popup.rect` (the wheel uses it to know whether it
+ * is over the list or over the chat behind it).
  *
  * @returns {Array<{index, x, y, w}>} clickable zones (for the mouse)
  */
@@ -83,10 +96,7 @@ export function renderPopup(screen, t, layout, popup) {
   if (!popup || !popup.items || !popup.items.length) return []
 
   const total = popup.items.length
-  // at most 8 rows fit, or whatever is free above the input box
-  const available = Math.max(3, (layout.status.y - 1) - (layout.messages.y + 1))
-  const maxRows = Math.min(8, available)
-  const rows = Math.max(1, Math.min(total, maxRows))
+  const rows = popupVisibleRows(layout, total)
 
   // the window follows the selected item
   let top = popup.scrollTop || 0
@@ -101,6 +111,7 @@ export function renderPopup(screen, t, layout, popup) {
   const bx = 1
   // just above the status row, without covering it
   const by = Math.max(layout.messages.y + 1, layout.status.y - boxH)
+  popup.rect = { x: bx, y: by, w: boxW, h: boxH }
 
   const bg = t.palette.bg
   const border = { fg: t.palette.border, bg }
@@ -165,6 +176,26 @@ export function movePopup(popup, dir) {
   if (!popup || !popup.items.length) return
   const n = popup.items.length
   popup.index = (popup.index + dir + n) % n
+}
+
+/**
+ * Scrolls the popup window (the wheel): the LIST moves, the selection stays
+ * where it is. Only when the scroll would take the marked row out of sight
+ * does it stick to the edge: a list never lets its marker disappear (and the
+ * render would pull the window back to it anyway).
+ * @param {number} rows rows that fit (see popupVisibleRows)
+ */
+export function scrollPopup(popup, dir, rows) {
+  if (!popup || !popup.items.length) return
+  const total = popup.items.length
+  const last = Math.max(0, total - rows)
+  const top = Math.max(0, Math.min(popup.scrollTop || 0, last))
+  const next = Math.max(0, Math.min(top + dir, last))
+  if (next === top) return // there is no more list in that direction
+  popup.scrollTop = next
+  const index = Math.min(Math.max(0, popup.index || 0), total - 1)
+  if (index < next) popup.index = next
+  else if (index > next + rows - 1) popup.index = next + rows - 1
 }
 
 /** Moves the popup window to a specific position */
