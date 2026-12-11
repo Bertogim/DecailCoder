@@ -116,12 +116,19 @@ export function planTabs(chats, activoId, budget, offset = 0, keepActive = false
   }
 
   let win = ventana(offset || 0)
-  // the visible tab has just changed and it is not in the window (a very narrow
-  // screen): the window slides to it ONCE, from then on the scroll is the
-  // user's (tabAuto in the store)
-  if (keepActive && activeIdx > win.end) {
-    const size = win.end - win.start + 1
-    win = ventana(activeIdx - size + 1)
+  if (keepActive) {
+    // the visible tab has just changed: make sure it is in the window even on
+    // a very narrow screen, and with room to spare pull in the tabs before it,
+    // so switching tabs also shows their context. From then on the scroll is
+    // the user's (tabAuto in the store): < > move it one tab at a time.
+    if (activeIdx > win.end) {
+      const size = win.end - win.start + 1
+      win = ventana(activeIdx - size + 1)
+    }
+    while (win.start > 0 && win.used + numW(win.start - 1) <= usable) {
+      win.start--
+      win.used += numW(win.start)
+    }
   }
   const { start, end, used } = win
 
