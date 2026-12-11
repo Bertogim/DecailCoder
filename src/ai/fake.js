@@ -194,7 +194,7 @@ function truncateLine(s, n) {
 
 /** Welcome chat (first start) */
 export function seedWelcome(chat) {
-  chat.system('decail 0.1.0 — escribe /help para ver los atajos', 'info')
+  chat.system('decail 0.1.0 — type /help to see the shortcuts', 'info')
   chat.assistant([
     textPart(
       'Welcome to **decail**.\n\nLayout:\n\n' +

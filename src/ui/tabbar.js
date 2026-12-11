@@ -12,7 +12,7 @@
 // ---------------------------------------------------------------------------
 
 import { truncate, strWidth } from '../core/text.js'
-import { BOX, mixHex } from '../core/ansi.js'
+import { BOX, mixHex, readableOn } from '../core/ansi.js'
 
 /** Minimum width of a compact tab (just the number) */
 const MIN_TAB = 3
@@ -23,6 +23,12 @@ const PREV = '<'
 const NEXT = '>'
 /** How much a tab (or a button) lightens on hover */
 const HOVER_DIM = 0.35
+/** How much EXTRA it lightens while it is held down (glow) */
+const HOLD_DIM = 0.3
+/** Backdrop of a held button (accent over the bar background) */
+const HOLD_BG = 0.35
+/** Held glyph: it glows on dark themes and deepens on light ones */
+const heldFg = (bg, accent) => readableOn(bg, accent)
 
 /** Width of a compact tab: number + margin */
 const numW = (i) => Math.max(MIN_TAB, strWidth(String(i + 1)) + 2)
@@ -116,8 +122,9 @@ export function planTabs(chats, activoId, budget, offset = 0) {
 
 /**
  * Draws the tab bar.
- * @param {object} extra {spinnerFrame, hoverTabId} hoverTabId = chatId under the
- *   mouse (or '__prev__' / '__next__' / '__new__' for the buttons)
+ * @param {object} extra {spinnerFrame, hoverTabId, heldTabId} hoverTabId = chatId
+ *   under the mouse (or '__prev__' / '__next__' / '__new__' for the buttons);
+ *   heldTabId = the one being held down (it glows brighter)
  * @returns {Array<{chatId, x, w}>} clickable zones (for the mouse)
  */
 export function renderTabbar(screen, t, rect, store, extra = {}) {
@@ -130,6 +137,7 @@ export function renderTabbar(screen, t, rect, store, extra = {}) {
   const accent = ws.color
   const zones = []
   const hoverId = extra.hoverTabId || null
+  const heldId = extra.heldTabId || null
 
   let col = 1
 
@@ -192,7 +200,16 @@ export function renderTabbar(screen, t, rect, store, extra = {}) {
   // --- < button (there are hidden tabs on the left) ------------------------
   if (plan.start > 0) {
     const hovered = hoverId === '__prev__'
-    screen.text(col, y, PREV, { fg: hovered ? accent : t.workspace.label, bg: T.bg, bold: hovered }, 1)
+    const held = heldId === '__prev__'
+    // held down: backdrop of accent and glow, like a pressed button
+    const btnBg = held ? mixHex(T.bg, accent, HOLD_BG) : T.bg
+    screen.text(
+      col,
+      y,
+      PREV,
+      { fg: held ? heldFg(btnBg, accent) : hovered ? accent : t.workspace.label, bg: btnBg, bold: hovered || held },
+      1,
+    )
     zones.push({ chatId: '__prev__', x: col, w: 1 })
     col += 2
   }
@@ -203,15 +220,20 @@ export function renderTabbar(screen, t, rect, store, extra = {}) {
       : tab.indice % 2 === 0
         ? t.workspace.evenDim
         : t.workspace.oddDim
-    // when the mouse passes over it, the tab lightens a bit more
+    // when the mouse passes over it, the tab lightens a bit more; holding it
+    // down lightens it even more (glow), as if it were selected
     const hovered = tab.chat.id === hoverId
-    const bg = mixHex(accent, T.bg, hovered ? Math.max(0.2, baseDim - HOVER_DIM) : baseDim)
+    const held = tab.chat.id === heldId
+    const dim = hovered ? Math.max(0.2, baseDim - HOVER_DIM) : baseDim
+    const bg = mixHex(accent, T.bg, held ? Math.max(0.15, dim - HOLD_DIM) : dim)
 
     const style = tab.active
-      ? { fg: accent, bg, bold: true }
-      : hovered
-        ? { fg: t.workspace.name, bg, bold: true }
-        : { fg: t.tab.fg, bg }
+      ? { fg: held ? heldFg(bg, accent) : accent, bg, bold: true }
+      : held
+        ? { fg: heldFg(bg, accent), bg, bold: true }
+        : hovered
+          ? { fg: t.workspace.name, bg, bold: true }
+          : { fg: t.tab.fg, bg }
 
     const glyph =
       tab.chat.busy && !tab.active && extra.spinnerFrame !== undefined
@@ -227,7 +249,15 @@ export function renderTabbar(screen, t, rect, store, extra = {}) {
   // --- > button (there are tabs remaining on the right) --------------------
   if (plan.end < chats.length - 1) {
     const hovered = hoverId === '__next__'
-    screen.text(col, y, NEXT, { fg: hovered ? accent : t.workspace.label, bg: T.bg, bold: hovered }, 1)
+    const held = heldId === '__next__'
+    const btnBg = held ? mixHex(T.bg, accent, HOLD_BG) : T.bg
+    screen.text(
+      col,
+      y,
+      NEXT,
+      { fg: held ? heldFg(btnBg, accent) : hovered ? accent : t.workspace.label, bg: btnBg, bold: hovered || held },
+      1,
+    )
     zones.push({ chatId: '__next__', x: col, w: 1 })
     col += 2
   }
@@ -237,15 +267,28 @@ export function renderTabbar(screen, t, rect, store, extra = {}) {
   // overlap the tabs, and the "+" falls off before it (CTRL+T opens a chat)
   const cntX = counter ? w - strWidth(counter) - 3 : -1
   const plusX = col + 1
+  // the "+" also reacts to the mouse: hover = accent, held = pressed backdrop
+  const plusHovered = hoverId === '__new__'
+  const plusHeld = heldId === '__new__'
+  const plusBg = plusHeld ? mixHex(T.bg, accent, HOLD_BG) : T.bg
+  const plusStyle = {
+    fg: plusHeld ? heldFg(plusBg, accent) : plusHovered ? accent : t.tabPlus.fg,
+    bg: plusBg,
+    bold: plusHovered || plusHeld,
+  }
+  const drawPlus = () => {
+    if (plusHeld) screen.fill(plusX, y, 1, 1, { bg: mixHex(T.bg, accent, 0.35) })
+    screen.text(plusX, y, t.glyphs.plus, plusStyle, 1)
+  }
   if (counter && cntX >= plusX + 1) {
-    screen.text(plusX, y, t.glyphs.plus, { fg: t.tabPlus.fg, bg: T.bg })
+    drawPlus()
     zones.push({ chatId: '__new__', x: plusX, w: 1 })
     screen.text(cntX, y, counter, { fg: t.workspace.label, bg: T.bg }, strWidth(counter) + 1)
   } else if (counter && cntX >= col) {
     screen.text(cntX, y, counter, { fg: t.workspace.label, bg: T.bg }, strWidth(counter) + 1)
   } else {
     // no room for the counter: the "+" keeps whatever there is
-    screen.text(plusX, y, t.glyphs.plus, { fg: t.tabPlus.fg, bg: T.bg })
+    drawPlus()
     zones.push({ chatId: '__new__', x: plusX, w: 1 })
   }
 

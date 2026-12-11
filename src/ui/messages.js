@@ -7,7 +7,7 @@
 // ---------------------------------------------------------------------------
 
 import { wrapWords, truncate, strWidth, padRight } from '../core/text.js'
-import { BOX, mixHex, lighten } from '../core/ansi.js'
+import { BOX, mixHex, lighten, buttonMood } from '../core/ansi.js'
 import { fmtTime } from '../state/chat.js'
 
 /** Segment: [text, style] */
@@ -451,7 +451,7 @@ export function renderMessages(screen, t, rect, chat, extra = {}) {
   screen.fill(x, y, w, h, { bg: t.messages.bg })
   const view = { x: x + 1, y, w: textW, h, start: 0, end: 0 }
   if (!chat || !chat.messages.length) {
-    const hint = '  ⌁ sin mensajes — escribe algo abajo para empezar'
+    const hint = '  ⌁ no messages — type something below to start'
     screen.text(x, y + Math.floor(h / 2), hint, { fg: t.base.dim }, textW)
     return { lines: [], view, maxScroll: 0, boxes: new Map() }
   }
@@ -599,8 +599,27 @@ function frame(screen, t, bx, by, boxW, boxH, color) {
   return { bg, border }
 }
 
-/** Title row, with an optional action button (⧉ / ✓) at its right end */
-function titleRow(screen, t, bx, by, boxW, title, action, color) {
+/**
+ * Style of a button of the windows in each mouse state (theme-native, so it
+ * looks the same on dark and light themes). mood: 0 = normal, 1 = hover,
+ * 2 = held.
+ */
+function buttonStyle(t, color, mood) {
+  const m = buttonMood(t, mood)
+  if (!m) return null
+  return {
+    fg: m.fg || lighten(color, 0.2),
+    bg: m.bg || t.status.bg,
+    bold: true,
+  }
+}
+
+/**
+ * Title row, with an optional action button (⧉ / ✓) at its right end.
+ * `mood`: 0 = normal, 1 = the mouse is over it (marked as selected),
+ * 2 = held down (it glows).
+ */
+function titleRow(screen, t, bx, by, boxW, title, action, color, mood = 0) {
   const bg = t.status.bg
   const border = { fg: color, bg }
   const labelW = Math.max(0, boxW - 2 - strWidth(title) - strWidth(action))
@@ -612,17 +631,24 @@ function titleRow(screen, t, bx, by, boxW, title, action, color) {
     boxW,
   )
   const ax = bx + 1 + strWidth(title) + labelW
+  const st = buttonStyle(t, color, mood)
+  if (st) screen.text(ax, by, action, st, strWidth(action))
   return { x: ax, y: by, w: strWidth(action) }
 }
 
-/** Bottom row: a hint written over the closing border (✗ when merging) */
-function hintRow(screen, t, bx, by, boxW, hint, cancel, color) {
+/**
+ * Bottom row: a hint written over the closing border (✗ when merging).
+ * `mood`: 0 = normal, 1 = the mouse is over it (marked as selected),
+ * 2 = held down (it glows).
+ */
+function hintRow(screen, t, bx, by, boxW, hint, cancel, color, mood = 0) {
   const bg = t.status.bg
   const border = { fg: color, bg }
   screen.text(bx, by, BOX.rounded.bl + BOX.rounded.h.repeat(boxW - 2) + BOX.rounded.br, border, boxW)
   let zone = null
   if (cancel) {
-    screen.text(bx + 1, by, '✗', { fg: t.msgTool.err, bg, bold: true }, 1)
+    const st = buttonStyle(t, t.msgTool.err, mood)
+    screen.text(bx + 1, by, '✗', st || { fg: t.msgTool.err, bg, bold: true }, 1)
     zone = { kind: 'cancel', x: bx + 1, y: by, w: 1 }
   }
   screen.text(bx + 2, by, hint, { fg: t.msgTool.meta, bg, dim: true }, Math.max(0, boxW - 3))
@@ -671,13 +697,16 @@ export function renderGuides(screen, t, rect, guides, maxW) {
 
 /**
  * Queued window, at the TOP RIGHT of the message area. The only mergeable one.
- * @param {object} [opts] {mergeMode, mergeSel}
+ * @param {object} [opts] {mergeMode, mergeSel, hoverKind, heldKind} — the button
+ *   of the window the mouse is over ('merge' | 'confirm' | 'cancel') or holding
  * @returns {Array<{kind:string, index?:number, x, y, w}>} clickable zones
  */
 export function renderQueued(screen, t, rect, queued, opts = {}, maxW) {
   if (!queued || !queued.length) return []
   const mergeMode = !!opts.mergeMode
   const sel = opts.mergeSel || new Set()
+  const hoverKind = opts.hoverKind || null
+  const heldKind = opts.heldKind || null
   const shown = queued.slice(-MAX_PENDING)
   const firstIdx = queued.length - shown.length
   const boxW = boxWidthFor(rect, shown, mergeMode ? 24 : 18, maxW)
@@ -687,12 +716,15 @@ export function renderQueued(screen, t, rect, queued, opts = {}, maxW) {
   const { bg, border } = frame(screen, t, bx, by, boxW, boxH, t.msgTool.run)
   const zones = []
 
+  // the button of the title is ⧉ (arm the merge) or ✓ (confirm it)
+  const btnKind = mergeMode ? 'confirm' : 'merge'
   const action = titleRow(
     screen, t, bx, by, boxW, ` queue (${queued.length}) `,
     mergeMode ? ' ✓ ' : ' ⧉ ', t.msgTool.run,
+    heldKind === btnKind ? 2 : hoverKind === btnKind ? 1 : 0,
   )
   zones.push({
-    kind: mergeMode ? 'confirm' : 'merge',
+    kind: btnKind,
     x: action.x, y: action.y, w: action.w,
   })
 
@@ -713,7 +745,10 @@ export function renderQueued(screen, t, rect, queued, opts = {}, maxW) {
   }
 
   const hint = mergeMode ? ' merge selected · esc cancel ' : ' click = send now · ⧉ merge '
-  const cancel = hintRow(screen, t, bx, by + boxH - 1, boxW, hint, mergeMode, t.msgTool.run)
+  const cancel = hintRow(
+    screen, t, bx, by + boxH - 1, boxW, hint, mergeMode, t.msgTool.run,
+    heldKind === 'cancel' ? 2 : hoverKind === 'cancel' ? 1 : 0,
+  )
   if (cancel) zones.push(cancel)
 
   return zones
@@ -728,6 +763,8 @@ export function queuedWindowHeight(queued) {
 /**
  * Draws both pending windows of the active chat. When there are guides AND
  * queued messages, each window gets half the width so they never overlap.
+ * @param {object} [opts] {mergeMode, mergeSel, hoverKind, heldKind} — passed to
+ *   the queue window: its buttons (⧉ ✓ ✗) react to the mouse
  * @returns {Array<{kind:string, index?:number, x, y, w}>} clickable zones
  */
 export function renderPendingWindows(screen, t, rect, guides, queued, opts = {}) {

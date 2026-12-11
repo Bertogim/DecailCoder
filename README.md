@@ -56,7 +56,8 @@ history (`✔ copied: 12 words`, or the error when it could not be copied):
    Top: workspaces + chat tabs, tinted with the workspace color
 (even ones brighter, odd ones more muted).
 Bottom: `provider/model`, the mode, and on the right path, workspace,
-context and tokens.
+context and tokens. The two chips on the left are **buttons**: the model one
+opens the picker and the mode one toggles `build`/`plan`.
 
 ---
 
@@ -84,7 +85,11 @@ context and tokens.
 | `esc` | interrupt the stream / close a dialog |
 | `CTRL+C` (or `^q`) | exit |
 | move the mouse | over a tab: it lightens · over an own message: it glows |
+| move the mouse | over a button (chips, `<` `>` `+`, `⧉` `✓` `✗`, tabs): it is marked as selected |
+| hold | any button down: it glows while held (release = click) |
 | click | on the top tab |
+| click | on the `provider/model` chip: model picker |
+| click | on the mode chip: toggles `build` / `plan` |
 | click | on an own message: **revert · fork · copy** menu |
 | drag | over the messages: **it only selects and copies** |
 | drag | over the scroll bar on the right: it moves it |
@@ -149,7 +154,7 @@ top left** and **queue at the top right**. They are told apart by the glyph:
   never on a cancellation (`esc` releases nothing, only a real completion
   does)— and then it is sent **one by one**.
 
-Actions (all clickable):
+Actions (all clickable, and they light up under the mouse):
 
 - **click on a row** (either window) = `send now`: it leaves the window and is
   sent right away.
@@ -284,7 +289,8 @@ When they do not all fit, the bar enters compact mode: it shows a window around
 the active tab with **`<`** and **`>`** buttons on the sides (or the mouse wheel
 over the bar) to scroll it, and the counter switches to `shown/total`. Moving
 the mouse over a tab lightens it a bit more, so you see which one you are
-pointing at.
+pointing at; holding it down makes it glow, as with every other button
+(chips, `<` `>` `+`, `⧉` `✓` `✗`).
 
 ---
 
@@ -413,6 +419,9 @@ The rest of the UI (scroll, spinner, render) already works on its own.
   (`ESC[>1u` from kitty/ghostty/wezterm/foot + xterm `modifyOtherKeys`) and
   restoring it on exit. It is progressive enhancement: terminals without support
   ignore the sequence and nothing changes (`⌥⏎` still works as a newline there).
-- hover (tabs that lighten, boxes that glow) uses the *any-motion* mouse mode
-  (`ESC[?1003h`): on very old terminals the motion events simply never arrive
-  and everything else keeps working.
+- hover (tabs that lighten, boxes that glow, buttons marked as selected) uses
+  the *any-motion* mouse mode (`ESC[?1003h`): on very old terminals the motion
+  events simply never arrive and everything else keeps working.
+- every button (chips, `<` `>` `+`, `⧉` `✓` `✗`, tabs) has three states:
+  normal, hover (marked as selected) and held (glow). The colors come from the
+  theme blocks `button.hoverBg/hoverFg` and `palette.selectedBg/selected`.

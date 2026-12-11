@@ -6,6 +6,7 @@
 // ---------------------------------------------------------------------------
 
 import { strWidth } from '../core/text.js'
+import { buttonMood } from '../core/ansi.js'
 
 /**
  * Status line above the input box (just spinner / activity).
@@ -30,11 +31,21 @@ export function renderStatus(screen, t, rect, state) {
   }
 }
 
-/** A "chip": rectangle with a label */
-function chip(screen, x, y, label, t, style) {
-  screen.text(x, y, ' ', style)
-  screen.text(x + 1, y, label, style)
-  screen.text(x + strWidth(label) + 1, y, ' ', style)
+/**
+ * A "chip": rectangle with a label.
+ * `mood`: 0 = normal, 1 = the mouse passes over it (marked as selected),
+ * 2 = it is being held down (it glows). The theme decides the colors
+ * (`button.hoverBg/hoverFg`, `palette.selectedBg/selected`).
+ */
+function chip(screen, x, y, label, t, style, mood = 0) {
+  const m = buttonMood(t, mood)
+  const st = m
+    ? { fg: m.fg || style.fg, bg: m.bg || style.bg, bold: true }
+    : style
+  if (m && m.bg) screen.fill(x, y, strWidth(label) + 3, 1, { bg: m.bg })
+  screen.text(x, y, ' ', st)
+  screen.text(x + 1, y, label, st)
+  screen.text(x + strWidth(label) + 1, y, ' ', st)
   return strWidth(label) + 3
 }
 
@@ -44,7 +55,9 @@ function chipWidth(label) {
 
 /**
  * Bottom information bar.
- * @param {object} state {provider, model, mode, modeColor, cwd, theme, context, tokens, right}
+ * @param {object} state {provider, model, mode, modeColor, cwd, theme, context,
+ *   tokens, right, hoverChip, heldChip} hoverChip/heldChip = 'model'|'mode'
+ * @returns {Array<{id:'model'|'mode', x, y, w}>} clickable zones of the chips
  */
 export function renderFooter(screen, t, rect, state = {}) {
   const { x, y, w, h } = rect
@@ -53,11 +66,16 @@ export function renderFooter(screen, t, rect, state = {}) {
   const model = `${state.provider || 'decail'}/${state.model || '-'}`
   const mode = state.mode || 'build'
   const modeColor = state.modeColor || t.buttonToggle.onBg
+  const hover = state.hoverChip || null
+  const held = state.heldChip || null
+  const moodOf = (id) => (held === id ? 2 : hover === id ? 1 : 0)
+  const zones = []
 
   let col = x + 1
 
   // --- chips: the color goes in the TEXT, the background stays untouched --
   // (the bar background is left as it is: no fill behind the chips)
+  const modelX = col
   col += chip(
     screen,
     col,
@@ -65,10 +83,13 @@ export function renderFooter(screen, t, rect, state = {}) {
     model,
     t,
     { fg: t.buttonPrimary.bg, bg: t.footer.bg },
+    moodOf('model'),
   )
+  zones.push({ id: 'model', x: modelX, y, w: strWidth(model) + 3 })
 
   // --- mode chip (colored toggle) ----------------------------------------
   col += 1
+  const modeX = col
   col += chip(
     screen,
     col,
@@ -76,7 +97,9 @@ export function renderFooter(screen, t, rect, state = {}) {
     `${t.glyphs.arrow} ${mode}`,
     t,
     { fg: modeColor, bg: t.footer.bg },
+    moodOf('mode'),
   )
+  zones.push({ id: 'mode', x: modeX, y, w: strWidth(`${t.glyphs.arrow} ${mode}`) + 3 })
 
   // --- environment data, well spaced --------------------------------------
   // they are added while they fit: on a narrow terminal they drop off
@@ -102,6 +125,8 @@ export function renderFooter(screen, t, rect, state = {}) {
       screen.text(col + 2, y, '   ' + info.join(sep), { fg: t.footer.key, bg: t.footer.bg }, room)
     }
   }
+
+  return zones
 }
 
 /** Does it all fit in a single row? (in case there are two someday) */

@@ -196,6 +196,65 @@ await okAsync('the bottom bar shows provider/model and mode, no shortcuts', asyn
   app.destroy()
 })
 
+await okAsync('the chips of the bottom bar are buttons: click, hover and hold', async () => {
+  const app = makeApp()
+  await app.start()
+  app.render()
+  const fy = app.currentLayout().footer.y
+  assert.deepEqual(
+    app.footerZones.map((z) => z.id),
+    ['model', 'mode'],
+    'renderFooter must return the two clickable chips',
+  )
+  const model = app.footerZones.find((z) => z.id === 'model')
+  const bgOf = (x) => app.screen.cells[fy][x].key.split('|')[1]
+  const bgPlain = bgOf(model.x)
+  // hover: the chip is marked as if it were selected
+  await type(app, `\x1b[<35;${model.x + 2};${fy + 1}M`)
+  assert.equal(app.hoverBtn, 'model')
+  app.render()
+  const bgHover = bgOf(model.x)
+  assert.notEqual(bgPlain, bgHover, 'hover must mark the chip as selected')
+  // hold: it glows brighter
+  await type(app, `\x1b[<0;${model.x + 2};${fy + 1}M`)
+  assert.equal(app.heldBtn, 'model')
+  assert.equal(app.clickChip, 'model', 'a pressed chip waits for the release')
+  app.render()
+  const bgHeld = bgOf(model.x)
+  assert.notEqual(bgHover, bgHeld, 'hold must glow brighter than hover')
+  // releasing OUTSIDE does nothing: only a click on the chip itself runs
+  await type(app, `\x1b[<0;15;5m`)
+  assert.equal(app.heldBtn, null)
+  assert.equal(app.clickChip, null)
+  assert.equal(app.store.overlay, null, 'releasing outside must not open the picker')
+  // full click on the model chip: the picker opens
+  await type(app, `\x1b[<0;${model.x + 2};${fy + 1}M`)
+  await type(app, `\x1b[<0;${model.x + 2};${fy + 1}m`)
+  assert.equal(app.store.overlay?.type, 'models')
+  await type(app, '\x1b') // esc
+  app.render()
+  // and the mode chip toggles build/plan
+  const mode = app.footerZones.find((z) => z.id === 'mode')
+  const before = app.store.agent
+  await type(app, `\x1b[<0;${mode.x + 2};${fy + 1}M`)
+  await type(app, `\x1b[<0;${mode.x + 2};${fy + 1}m`)
+  assert.notEqual(app.store.agent, before, 'the mode chip toggles build/plan')
+  app.destroy()
+})
+
+await okAsync('the wheel over a chip scrolls and does not press it (it has no release)', async () => {
+  const app = makeApp(100, 20)
+  await app.start()
+  app.render()
+  const fy = app.currentLayout().footer.y
+  const model = app.footerZones.find((z) => z.id === 'model')
+  await type(app, `\x1b[<64;${model.x + 2};${fy + 1}M`) // wheel up over the chip
+  assert.equal(app.heldBtn, null, 'the wheel must not leave the button pressed')
+  assert.equal(app.clickChip, null)
+  assert.equal(app.store.overlay, null, 'nor open the picker')
+  app.destroy()
+})
+
 await okAsync('it does not overflow to the right', async () => {
   for (const w of [80, 100, 120, 200]) {
     const app = makeApp(w, 30)
@@ -1088,6 +1147,52 @@ await okAsync('merging pending ones: ⧉ selects them and ✓ joins them into on
   app.destroy()
 })
 
+await okAsync('the ⧉ / ✓ / ✗ buttons light up on hover (and the clicks still work)', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'explain the architecture to me\r')
+  assert.ok(await waitFor(() => app.store.active.busy === true), 'it should start')
+  await type(app, 'part one')
+  await type(app, '\x1b[13;5u')
+  await type(app, 'part two')
+  await type(app, '\x1b[13;5u')
+  app.render()
+  const merge = app.pendingZones.find((z) => z.kind === 'merge')
+  assert.ok(merge, 'the queue window must have the merge button')
+  const keyOf = (z) => app.screen.cells[z.y][z.x + 1].key
+  const kPlain = keyOf(merge)
+  await type(app, `\x1b[<35;${merge.x + 1};${merge.y + 1}M`) // hover
+  assert.equal(app.hoverBtn, 'merge')
+  app.render()
+  const kHover = keyOf(merge)
+  assert.notEqual(kPlain, kHover, 'hover must mark the button as selected')
+  // holding it down arms merge mode, as always
+  await type(app, `\x1b[<0;${merge.x + 1};${merge.y + 1}M`)
+  assert.equal(app.mergeMode, true, 'the click still arms merge mode')
+  app.render()
+  // with merge mode on, the button of the title is the ✓: it also reacts
+  const confirm = app.pendingZones.find((z) => z.kind === 'confirm')
+  assert.ok(confirm, 'in merge mode the button becomes ✓')
+  const k2Plain = keyOf(confirm)
+  await type(app, `\x1b[<35;${confirm.x + 1};${confirm.y + 1}M`)
+  assert.equal(app.hoverBtn, 'confirm')
+  app.render()
+  assert.notEqual(k2Plain, keyOf(confirm), 'the ✓ must also light up')
+  // and the ✗ of the hint row: it cancels the selection
+  const cancel = app.pendingZones.find((z) => z.kind === 'cancel')
+  assert.ok(cancel, 'in merge mode the ✗ appears')
+  // the ✗ has no space around it: its zone starts right at the glyph
+  const k3Plain = app.screen.cells[cancel.y][cancel.x].key
+  await type(app, `\x1b[<35;${cancel.x + 1};${cancel.y + 1}M`)
+  assert.equal(app.hoverBtn, 'cancel')
+  app.render()
+  assert.notEqual(k3Plain, app.screen.cells[cancel.y][cancel.x].key, 'the ✗ must also light up')
+  // click on it: it leaves merge mode
+  await type(app, `\x1b[<0;${cancel.x + 1};${cancel.y + 1}M`)
+  assert.equal(app.mergeMode, false, 'clicking ✗ cancels the selection')
+  app.destroy()
+})
+
 await okAsync('guides at the top LEFT, queue at the top RIGHT', async () => {
   const app = makeApp()
   await app.start()
@@ -1459,6 +1564,70 @@ await okAsync('moving the mouse over a tab lightens it', async () => {
   // when leaving the bar it goes back to its tint
   await type(app, `\x1b[<35;${zone.x + 2};15M`)
   assert.equal(app.hoverTab, null)
+  app.destroy()
+})
+
+await okAsync('the + button also lightens on hover', async () => {
+  const app = makeApp()
+  await app.start()
+  app.render()
+  const plus = app.tabZones.find((z) => z.chatId === '__new__')
+  assert.ok(plus, 'the + button must have a zone')
+  const keyBefore = app.screen.cells[0][plus.x].key
+  await type(app, `\x1b[<35;${plus.x + 1};1M`) // motion with no button (hover)
+  assert.equal(app.hoverTab, '__new__')
+  app.render()
+  const keyAfter = app.screen.cells[0][plus.x].key
+  assert.notEqual(keyBefore, keyAfter, 'the + must change color when the mouse passes')
+  app.destroy()
+})
+
+await okAsync('the < > buttons glow on hold and keep scrolling the window', async () => {
+  const app = makeApp(60, 20)
+  await app.start()
+  for (let i = 0; i < 8; i++) app.newChat() // more chats than fit: compact mode
+  app.store.activate(0) // window at the start: hidden tabs on the right
+  app.render()
+  const next = app.tabZones.find((z) => z.chatId === '__next__')
+  assert.ok(next, 'with tabs left over the > button appears')
+  const keyPlain = app.screen.cells[0][next.x].key
+  await type(app, `\x1b[<35;${next.x + 1};1M`) // hover
+  assert.equal(app.hoverTab, '__next__')
+  app.render()
+  assert.notEqual(keyPlain, app.screen.cells[0][next.x].key, 'hover marks it as selected')
+  // held down: it keeps glowing AND scrolling the window
+  await type(app, `\x1b[<0;${next.x + 1};1M`)
+  assert.equal(app.heldBtn, '__next__', 'the pressed button is remembered')
+  const scrolled = app.tabZones.find((z) => z.chatId === '__next__')
+  assert.ok(scrolled, 'the > button is still there')
+  assert.notEqual(keyPlain, app.screen.cells[0][scrolled.x].key, 'held glows brighter')
+  await type(app, `\x1b[<0;${scrolled.x + 1};1m`) // release: it stops glowing
+  assert.equal(app.heldBtn, null)
+  app.destroy()
+})
+
+await okAsync('holding a tab down glows it brighter than hovering it', async () => {
+  const app = makeApp()
+  await app.start()
+  app.render()
+  // the ACTIVE tab: activating it changes nothing, the only change is the glow
+  const tab = app.tabZones.find((z) => z.chatId === app.store.activeId)
+  const key = () => app.screen.cells[0][tab.x + 1].key
+  const keyPlain = key()
+  await type(app, `\x1b[<35;${tab.x + 2};1M`)
+  app.render()
+  const keyHover = key()
+  assert.notEqual(keyPlain, keyHover, 'hover lightens it')
+  await type(app, `\x1b[<0;${tab.x + 2};1M`) // held down
+  assert.equal(app.heldBtn, tab.chatId, 'the pressed tab is remembered')
+  app.render()
+  const keyHeld = key()
+  assert.notEqual(keyHover, keyHeld, 'hold must glow brighter than hover')
+  // releasing leaves it as it was
+  await type(app, `\x1b[<0;${tab.x + 2};1m`)
+  assert.equal(app.heldBtn, null)
+  app.render()
+  assert.equal(key(), keyHover, 'on release only the hover remains')
   app.destroy()
 })
 

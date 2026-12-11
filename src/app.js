@@ -26,6 +26,11 @@ import { copyToClipboard } from './core/clipboard.js'
 import { renderToasts } from './ui/toast.js'
 import { listDirs, parentDir, shortPath } from './state/fsdir.js'
 
+/** Chips of the bottom bar (clickable: model picker / mode toggle) */
+const CHIPS = ['model', 'mode']
+/** Buttons of the pending windows (⧉ / ✓ / ✗) */
+const PENDING_BUTTONS = ['merge', 'confirm', 'cancel']
+
 export class App {
   constructor(opts = {}) {
     this.out = opts.out || process.stdout
@@ -75,6 +80,15 @@ export class App {
     this.hoverMsgId = null
     this.heldMsgId = null
     this.clickBox = null
+    // hover/hold over the other buttons: footer chips (model/mode) and the
+    // pending window buttons (⧉ ✓ ✗). The tab bar buttons (< > +) and the
+    // tabs are covered by hoverTab / heldBtn
+    this.hoverBtn = null
+    this.heldBtn = null
+    // chip pressed on down (the action fires on release, like the message boxes)
+    this.clickChip = null
+    // clickable zones of the bottom chips
+    this.footerZones = []
     // merge mode of the pending panel
     this.mergeMode = false
     this.mergeSel = new Set()
@@ -244,6 +258,7 @@ export class App {
     this.tabZones = renderTabbar(s, t, layout.tabbar, this.store, {
       spinnerFrame: this.frame,
       hoverTabId: this.hoverTab,
+      heldTabId: this.heldBtn,
     })
     renderSeparator(s, t, layout.separator)
     this.msgRender = renderMessages(s, t, layout.messages, chat, {
@@ -286,6 +301,8 @@ export class App {
       this.pendingZones = renderPendingWindows(s, t, layout.messages, pendGuides, pendQueued, {
         mergeMode: this.mergeMode,
         mergeSel: this.mergeSel,
+        hoverKind: PENDING_BUTTONS.includes(this.hoverBtn) ? this.hoverBtn : null,
+        heldKind: PENDING_BUTTONS.includes(this.heldBtn) ? this.heldBtn : null,
       })
     } else {
       this.pendingZones = []
@@ -307,7 +324,7 @@ export class App {
       this.overlayZones = []
     }
 
-    renderFooter(s, t, layout.footer, {
+    this.footerZones = renderFooter(s, t, layout.footer, {
       provider: this.store.provider,
       model: this.store.model,
       mode: this.store.agent,
@@ -317,6 +334,8 @@ export class App {
       workspace: this.store.workspace?.name,
       context: this.context ? Math.round(this.context) : undefined,
       tokens: this.tokens ? formatTokens(this.tokens) : '',
+      hoverChip: CHIPS.includes(this.hoverBtn) ? this.hoverBtn : null,
+      heldChip: CHIPS.includes(this.heldBtn) ? this.heldBtn : null,
     })
 
     s.flush()
@@ -585,7 +604,7 @@ export class App {
 
   /**
    * Mouse motion (no button): lightens the tab or the own-message box that is
-   * underneath.
+   * underneath, and marks the chips / pending buttons as selected.
    */
   onHover(ev) {
     const layout = this.currentLayout()
@@ -601,6 +620,12 @@ export class App {
       changed = true
     }
 
+    const btn = this.hitButton(ev.x, ev.y)
+    if (btn !== this.hoverBtn) {
+      this.hoverBtn = btn
+      changed = true
+    }
+
     const box = this.hitUserBox(ev.x, ev.y)
     const msgId = box ? box.msgId : null
     if (msgId !== this.hoverMsgId) {
@@ -609,6 +634,31 @@ export class App {
     }
 
     if (changed) this.scheduleRender()
+  }
+
+  /**
+   * BUTTON under these coordinates, or null: the chips of the bottom bar
+   * ('model' / 'mode') and the buttons of the pending windows
+   * ('merge' / 'confirm' / 'cancel'). The row of a pending window is not a
+   * button: it is "send now", as always.
+   */
+  hitButton(x, y) {
+    const layout = this.currentLayout()
+    if (y === layout.footer.y) {
+      const z = this.footerZones.find((z) => x >= z.x && x < z.x + z.w)
+      return z ? z.id : null
+    }
+    const pz = this.pendingZones.find((z) => y === z.y && x >= z.x && x < z.x + z.w)
+    if (pz && PENDING_BUTTONS.includes(pz.kind)) return pz.kind
+    return null
+  }
+
+  /** Tab or button of the top bar under these coordinates (chatId / __prev__ / __next__ / __new__) */
+  hitTabbar(x, y) {
+    const layout = this.currentLayout()
+    if (y !== layout.tabbar.y) return null
+    const z = this.tabZones.find((z) => x >= z.x && x < z.x + z.w)
+    return z ? z.chatId : null
   }
 
   /** Box of an own message under these coordinates (or null) */
@@ -653,6 +703,7 @@ export class App {
     // --- releasing the button --------------------------------------------------
     if (ev.action === 'up') {
       this.heldMsgId = null
+      this.heldBtn = null
       if (this.scrollDrag) {
         this.scrollDrag = false
         this.scheduleRender()
@@ -662,6 +713,16 @@ export class App {
         this.finishSelection()
         return
       }
+      // the chips run on release (press + release on the same one), like the
+      // menu of the own message boxes
+      if (this.clickChip) {
+        const chip = this.clickChip
+        this.clickChip = null
+        if (this.hitButton(ev.x, ev.y) === chip) this.chipClick(chip)
+        this.scheduleRender()
+        return
+      }
+      this.clickChip = null
       return
     }
 
@@ -681,6 +742,18 @@ export class App {
     }
 
     if (ev.action !== 'down') return
+
+    // --- hold: any button under the press glows while it is held down --------
+    // (tabs and the < > + buttons of the bar glow too, but their hover is
+    // `hoverTab`: here only the pressed state is remembered)
+    // only the LEFT button holds: the wheel (which has no release) scrolls
+    const heldTab = ev.button === 'left' ? this.hitTabbar(ev.x, ev.y) : null
+    const pressed = heldTab || (ev.button === 'left' ? this.hitButton(ev.x, ev.y) : null)
+    if (pressed !== this.heldBtn) {
+      this.heldBtn = pressed
+      this.scheduleRender() // the pressed state paints on the spot
+    }
+    if (this.heldBtn && CHIPS.includes(this.heldBtn)) this.clickChip = this.heldBtn
 
     // --- dialog open: its rows are clickable too ------------------------------
     if (this.store.overlay) {
@@ -875,6 +948,12 @@ export class App {
     this.store.setAgent(next)
     if (chat) chat.agent = next
     this.setStatus(`mode ${next}`, 'info')
+  }
+
+  /** Click on a chip of the bottom bar: the model chip opens the picker, the mode chip toggles build/plan */
+  chipClick(id) {
+    if (id === 'model') this.openModelPicker()
+    else if (id === 'mode') this.toggleAgent()
   }
 
   newChat() {

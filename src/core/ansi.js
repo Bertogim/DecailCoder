@@ -97,6 +97,41 @@ export function darken(hex, amount) {
   return mixHex(hex, '#000000', amount)
 }
 
+/** Relative luminance of a hex color (0 = black, 1 = white) */
+export function luminance(hex) {
+  const c = hexToRgb(hex)
+  if (!c) return 0
+  return (0.2126 * c.r + 0.7152 * c.g + 0.0722 * c.b) / 255
+}
+
+/**
+ * A color that reads well ON TOP of `bg`: over dark backdrops it is lightened
+ * (it glows), over light backdrops it is darkened, so the same button looks
+ * pressed on both dark and light themes.
+ */
+export function readableOn(bg, color, amount = 0.45) {
+  return luminance(bg) < 0.5 ? lighten(color, amount) : darken(color, amount)
+}
+
+/**
+ * Style of a BUTTON in each mouse state, taken from the theme blocks
+ * `button.hoverBg / hoverFg` and `palette.selectedBg / selected`, so it works
+ * the same on dark and light themes.
+ * @param {object} t theme
+ * @param {number} mood 0 = normal, 1 = hover (marked as selected), 2 = held (glow)
+ * @returns {{bg:string, fg:string}|null} null when mood is 0 (draw it normal)
+ */
+export function buttonMood(t, mood) {
+  if (!mood) return null
+  const b = t.button || {}
+  const p = t.palette || {}
+  const style =
+    mood >= 2
+      ? { bg: p.selectedBg || b.hoverBg, fg: p.selected || b.hoverFg }
+      : { bg: b.hoverBg, fg: b.hoverFg }
+  return style.bg || style.fg ? style : null
+}
+
 /** Screen/tty control sequences */
 export const ENTER_ALT = ESC + '?1049h'
 export const EXIT_ALT = ESC + '?1049l'
