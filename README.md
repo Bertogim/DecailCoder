@@ -90,6 +90,7 @@ opens the picker and the mode one toggles `build`/`plan`.
 | move the mouse | over a button (chips, `<` `>` `+`, `⧉` `✓` `✗`, tabs): it is marked as selected |
 | hold | any button down: it glows while held (release = click) |
 | click | on the top tab |
+| click | on the workspace name (top left): workspace picker |
 | right click | on a workspace of the `/workspace` picker: rename · color · close menu |
 | click | on the `provider/model` chip: model picker |
 | click | on the mode chip: toggles `build` / `plan` |
@@ -102,8 +103,9 @@ opens the picker and the mode one toggles `build`/`plan`.
 
 ### Workspace picker (`/workspace`)
 
-Lists the workspaces with their color, how many chats they have and which one
-is the current one:
+The workspace name at the top left is the shortcut: **clicking on it opens this
+same picker**. It lists the workspaces with their color, how many chats they
+have and which one is the current one:
 
 ```
  ╭ workspaces ─────────────────────────────────── 3 ╮

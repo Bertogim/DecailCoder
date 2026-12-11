@@ -185,10 +185,18 @@ export function renderTabbar(screen, t, rect, store, extra = {}) {
 
   let col = 1
 
-  // --- workspace name (replaces the "chats" label) -----------------------
+  // --- workspace name (replaces the "chats" label): it is a BUTTON, it opens
+  // the workspace picker, so it also reacts to the mouse like the rest
   const wsName = truncate(ws.name, 18)
-  screen.text(col, y, t.glyphs.workspace + ' ', { fg: accent, bg: T.bg, bold: true }, 2)
-  screen.text(col + 2, y, wsName, { fg: t.workspace.name, bg: T.bg, bold: true }, 18)
+  const wsHovered = hoverId === '__ws__'
+  const wsHeld = heldId === '__ws__'
+  const wsBg = wsHeld ? mixHex(T.bg, accent, HOLD_BG) : T.bg
+  const wsW = strWidth(wsName) + 2
+  if (wsHeld) screen.fill(col, y, wsW, 1, { bg: wsBg })
+  const wsFg = wsHeld ? heldFg(wsBg, accent) : wsHovered ? accent : t.workspace.name
+  screen.text(col, y, t.glyphs.workspace + ' ', { fg: accent, bg: wsBg, bold: true }, 2)
+  screen.text(col + 2, y, wsName, { fg: wsFg, bg: wsBg, bold: true }, 18)
+  zones.push({ chatId: '__ws__', x: col, w: wsW })
   // side separator, with a single space character on each side
   const afterName = col + 2 + strWidth(wsName)
   screen.text(afterName, y, ' ' + BOX.rounded.v + ' ', { fg: T.separator, bg: T.bg }, 3)

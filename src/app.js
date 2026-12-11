@@ -852,6 +852,8 @@ export class App {
           if (z.chatId === '__prev__') return this.store.scrollTabs(-1)
           if (z.chatId === '__next__') return this.store.scrollTabs(1)
           if (z.chatId === '__new__') return this.newChat()
+          // the workspace name (top left) opens its picker
+          if (z.chatId === '__ws__') return this.openWorkspacePicker()
           // middle click on a tab closes it (it never closes the last one)
           if (ev.button === 'middle') return this.closeChatById(z.chatId)
           this.store.activate(this.store.chats.findIndex((c) => c.id === z.chatId))

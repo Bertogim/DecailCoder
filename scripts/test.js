@@ -417,10 +417,11 @@ await okAsync('esc interrupts the streaming', async () => {
 await okAsync('mouse: click on a tab and wheel', async () => {
   const app = makeApp(100, 20) // low terminal: the history scrolls for sure
   await app.start()
-  const [zone] = app.tabZones
+  const tabs = () => app.tabZones.filter((z) => !z.chatId.startsWith('__'))
+  const [zone] = tabs()
   await type(app, `\x1b[<0;${zone.x + 1};1M`)
   assert.equal(app.store.activeChats[0].id, app.store.activeId)
-  const other = app.tabZones[1]
+  const other = tabs()[1]
   await type(app, `\x1b[<0;${other.x + 1};1M`)
   assert.equal(app.store.activeChats[1].id, app.store.activeId)
   app.render() // the mouse in tests does not go through onData, who redraws
@@ -1676,7 +1677,7 @@ await okAsync('opening a session from another workspace switches tab and workspa
   assert.equal(app.store.active.title, remoto.label)
   assert.equal(app.store.workspace.name, 'api-gateway', 'it must switch workspace')
   // and the tab bar shows the ones of that workspace
-  const zones = app.tabZones.filter((z) => z.chatId !== '__new__')
+  const zones = app.tabZones.filter((z) => !z.chatId.startsWith('__'))
   assert.equal(zones.length, 1, 'there must be only one chat in that workspace')
   app.destroy()
 })
@@ -1805,6 +1806,26 @@ await okAsync('moving the mouse over a tab lightens it', async () => {
   // when leaving the bar it goes back to its tint
   await type(app, `\x1b[<35;${zone.x + 2};15M`)
   assert.equal(app.hoverTab, null)
+  app.destroy()
+})
+
+await okAsync('clicking the workspace name (top left) opens its picker', async () => {
+  const app = makeApp()
+  await app.start()
+  app.render()
+  const ws = app.tabZones.find((z) => z.chatId === '__ws__')
+  assert.ok(ws, 'the workspace name must have a click zone')
+  const keyBefore = app.screen.cells[0][ws.x + 2].key
+  // hover: it is marked as selected, like every other button
+  await type(app, `\x1b[<35;${ws.x + 2};1M`)
+  assert.equal(app.hoverTab, '__ws__')
+  app.render()
+  assert.notEqual(keyBefore, app.screen.cells[0][ws.x + 2].key, 'hover marks it')
+  // click: the workspace picker opens
+  await type(app, `\x1b[<0;${ws.x + 2};1M`)
+  assert.equal(app.store.overlay?.type, 'workspaces')
+  await type(app, '\x1b')
+  assert.equal(app.store.overlay, null)
   app.destroy()
 })
 
