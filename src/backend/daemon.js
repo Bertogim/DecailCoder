@@ -5,17 +5,20 @@
 // protocol.js over a UNIX socket. The frontend (or a hand) can start it, and
 // it stays there when the frontend goes away: it only goes away when asked.
 //
-//   ~/.decail/decail.sock   the socket (DECAIL_SOCKET overrides it)
-//   ~/.decail/decail.log    what the daemon prints (DECAIL_LOG overrides it)
+//   <data dir>/decail.sock   the socket (DECAIL_SOCKET overrides it)
+//   <data dir>/decail.log    what the daemon prints (DECAIL_LOG overrides it)
+//
+// The data dir is the one of the system (src/state/paths.js), so the socket
+// sits next to the database and the vault: everything of decail, together.
 // ---------------------------------------------------------------------------
 
 import { spawn } from 'node:child_process'
 import { connect } from 'node:net'
-import { mkdirSync, openSync } from 'node:fs'
-import { homedir, tmpdir } from 'node:os'
+import { openSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { LineCodec } from './protocol.js'
+import { dataPaths } from '../state/paths.js'
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 /** bin/deca.js, three levels up from src/backend/ */
@@ -23,13 +26,7 @@ const ENTRY = path.resolve(HERE, '..', '..', 'bin', 'deca.js')
 
 /** Where the socket and the log live (with a fallback when HOME is not writable) */
 export function daemonPaths() {
-  let dir = process.env.DECAIL_HOME || path.join(homedir() || tmpdir(), '.decail')
-  try {
-    mkdirSync(dir, { recursive: true })
-  } catch {
-    dir = path.join(tmpdir(), 'decail')
-    mkdirSync(dir, { recursive: true })
-  }
+  const dir = dataPaths().dir
   return {
     dir,
     socket: process.env.DECAIL_SOCKET || path.join(dir, 'decail.sock'),

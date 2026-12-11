@@ -13,7 +13,7 @@ node bin/deca.js --theme=nord    # start with another theme
 node bin/deca.js --256           # for terminals without truecolor
 node bin/deca.js backend stop    # stop the background backend
 node bin/deca.js                 # /connect: talk to a real model (NVIDIA)
-npm test                         # 145 TUI tests + 13 daemon tests
+npm test                         # 147 TUI + 13 daemon + 15 db tests
 node scripts/render-test.js --overlay=themes   # see one frame without a TTY
 ```
 
@@ -548,10 +548,12 @@ chunk by chunk, exactly like the simulated one. `esc` interrupts it.
 - a key that does not work is **not saved**: nothing is left behind
 - `d` over a connected provider (or `/disconnect`) forgets its key and goes
   back to the local engine
-- the keys live in `~/.decail/keys.json` (`DECAIL_HOME` moves that folder), one
-  per machine and per provider. It is a plain file: there is no keychain in a
-  terminal. The daemon reads the same file, so a key typed in one frontend
-  works for the next one without traveling over the socket
+- the keys live in the **vault** of the data folder (`keys.vault`), encrypted
+  with AES-256-GCM and a key that only exists on this machine (`vault.key`,
+  mode 600). There is no OS keychain in a terminal without dependencies, but a
+  backup, a sync or a stray `cat` does not read them in the clear. The daemon
+  reads the same vault, so a key typed in one frontend works for the next one
+  without traveling over the socket
 - with the backend in the background the turns keep running if the TUI goes
   away, and the file is read again on every turn: no restart needed
 
@@ -560,6 +562,67 @@ user messages), and the answer comes back as text. `src/ai/engine.js` is the
 router that decides who answers (real provider with a key → the network; no
 key → the simulated engine), and `src/ai/providers.js` holds the catalog, the
 keys and the HTTP client: adding a provider is adding its URLs there.
+
+## Where everything is kept (the database of the machine)
+
+Nothing lives in the repo and nothing lives in RAM only: decail keeps its data
+in the folder the **operating system** gives to applications, so it survives
+reinstalls and it backs up with the rest of your data:
+
+```
+Linux    ~/.local/share/decail          ($XDG_DATA_HOME moves it)
+macOS    ~/Library/Application Support/decail
+Windows  %APPDATA%\decail
+```
+
+`DECAIL_HOME=<folder>` overrides it (tests, or whoever wants it elsewhere).
+Inside:
+
+```
+state.json     the SNAPSHOT: the whole state, written atomically (tmp+rename)
+events.jsonl   what happened after it, one JSON per line, append-only
+keys.vault     the API keys, encrypted (AES-256-GCM)
+vault.key      the key of the vault: 32 bytes, mode 600, never leaves the machine
+config.json    PLACEHOLDER for models and agents: written, NOT read yet
+decail.sock    the socket of the daemon (DECAIL_SOCKET moves it)
+decail.log     what the daemon prints
+```
+
+No dependencies and no SQLite (Node ≥ 18 does not carry one): what it is is a
+**log-structured store**, which is the shape a chat history actually has. A
+streamed answer is appended as its chunks (small lines); every so often the log
+folds into a new snapshot and starts over, so reading is sequential and
+appending is O(1) — 10 GB of chat text is 10 GB of lines. Every line carries the
+schema version (`v`), so a decail of the future can read what an older one
+wrote and **migrate** it: the store is made to be updated, not rewritten.
+
+Opening decail is **replaying what the last session left**: the chats, their
+messages, the workspaces and the settings come back. A chat that was in the
+middle of an answer keeps its half-written text, and what had been accepted and
+never answered comes back in the pending panel, to send it again. A turn does
+not pretend to still be running: the process that was answering it is gone
+(`busy` comes back `false`).
+
+## Agents (/agent)
+
+An agent is a **mode of working** (what it may touch), not a model (who
+answers). `/agent` opens a picker like the workspace one, with a row per agent
+and the current one marked:
+
+```
+ ╭ agents ───────────────────────────────────────── 2 ╮
+ │  ❯ build   reads and writes: applies the        ✓  │
+ │            changes                                 │
+ │    plan    read only: proposes before touching     │
+ │            anything                                │
+ ╰───────────────────────────────────────────────────╯
+```
+
+`⏎` (or a click) puts it in charge; `tab` / `⇧tab` keep cycling through the
+whole catalog, and `/agent build` (or `plan`) switches directly. The catalog is
+`src/agents.js`: adding an agent is adding a line, and the `config.json` of the
+data folder is already written with that shape for the day the file becomes the
+source (today it is a placeholder: nothing reads it).
 
 ## Plugging in a real model (the engine seam)
 
@@ -596,6 +659,7 @@ src/backend/server.js  the daemon: the backend LISTENING on a UNIX socket
 src/backend/client.js  the frontend side: mirror + calls over the socket
 src/backend/protocol.js what travels (newline JSON) + store serializer
 src/backend/daemon.js  lifecycle: start / stop / status of the daemon
+src/backend/db.js      the DATABASE: snapshot + append-only log + vault of keys
 src/app.js             FRONTEND (TUI): main loop, keyboard, mouse, rendering
 src/core/screen.js     cell buffer + diff (it only paints what changes)
 src/core/keys.js       keyboard parser, SGR mouse and bracketed paste
@@ -612,6 +676,9 @@ src/ui/status.js       status line and bottom information bar
 src/ui/overlays.js     dialogs with scroll (themes, help, commands, providers)
 src/ui/toast.js        floating notice (copied / error)
 src/state/*            workspaces, chats, messages and observable store
+src/state/paths.js     the data folder of the machine (per system, overridable)
+src/state/config.js    the placeholder of models and agents (not read yet)
+src/agents.js          the catalog of agents (build, plan...) of /agent
 src/commands.js        slash commands of the terminal frontend
 src/ai/fake.js         simulated reply engine (streaming, tools, diffs)
 src/ai/engine.js       router: who answers each turn (real or simulated)
@@ -623,6 +690,8 @@ scripts/               tests and debugging
 ## Notes
 
 - No npm dependencies. Just Node ≥ 18.
+- The data (chats, keys, socket) lives in the folder of the system
+  (`~/.local/share/decail` on Linux), not in the repo: `DECAIL_HOME` moves it.
 - The render is by diff: when nothing changes, nothing is written to the terminal.
 - When the terminal measures less than 40×12, it says so instead of breaking.
 - `⇧⏎` works by enabling the keyboard protocol on startup

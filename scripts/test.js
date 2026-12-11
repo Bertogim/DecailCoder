@@ -51,7 +51,8 @@ async function okAsync(name, fn) {
 function makeApp(w = 100, h = 30, theme) {
   const out = { columns: w, rows: h, write() { return true }, on() {}, off() {} }
   const stdin = { isTTY: false, setRawMode() {}, resume() {}, pause() {}, on() {}, off() {} }
-  const app = new App({ out, stdin, args: theme ? [`--theme=${theme}`] : [] })
+  // persist:false → the tests run in RAM: nothing is written to the data folder
+  const app = new App({ out, stdin, args: theme ? [`--theme=${theme}`] : [], persist: false })
   // the /cd calls really chdir: it is restored when each test ends
   const cwdAntes = process.cwd()
   const destroyOriginal = app.destroy.bind(app)
@@ -509,6 +510,46 @@ await okAsync('the /clear slash command', async () => {
   await app.start()
   await type(app, '/clear\r')
   assert.equal(app.store.active.messages.length, 0)
+  app.destroy()
+})
+
+await okAsync('/agent opens a picker like the workspace one', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/agent\r')
+  assert.equal(app.store.overlay?.type, 'agents')
+  const etiquetas = app.store.overlay.items.map((i) => i.label)
+  assert.deepEqual(etiquetas, ['build', 'plan'], 'a row per agent of the catalog')
+  // el que está puesto lleva su marca
+  assert.equal(app.store.agent, 'build')
+  assert.equal(app.store.overlay.items[0].shortcut, '✓', 'build is marked')
+  assert.equal(app.store.overlay.items[1].shortcut, '', 'and plan is not')
+  app.render()
+  const fila = app.screen.toPlain().find((l) => l.includes('reads and writes'))
+  assert.ok(fila && fila.includes('build'), `the row says what it does: ${JSON.stringify(fila)}`)
+  // ⏎ sobre plan: cambia el modo
+  await type(app, '\x1b[B')
+  await type(app, '\r')
+  assert.equal(app.store.agent, 'plan', 'the mode changed')
+  assert.equal(app.store.active.agent, 'plan', 'and the chat with it')
+  assert.equal(app.store.overlay, null, 'the picker closes')
+  // tab / ⇧tab siguen cambiándolo (recorren TODO el catálogo)
+  await type(app, '\t')
+  assert.equal(app.store.agent, 'build')
+  await type(app, '\x1b[Z') // ⇧tab
+  assert.equal(app.store.agent, 'plan', 'and backwards too')
+  app.destroy()
+})
+
+await okAsync('the agent picker is clickable', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/agent\r')
+  app.render()
+  const zone = app.overlayZones.find((z) => app.store.overlay.items[z.index]?.label === 'plan')
+  await type(app, `\x1b[<0;${zone.x + 3};${zone.y + 1}M`)
+  assert.equal(app.store.agent, 'plan', 'a click puts it in charge')
+  assert.equal(app.store.overlay, null)
   app.destroy()
 })
 
@@ -2212,9 +2253,11 @@ await okAsync('a working key connects, detects the models and chooses the first 
   assert.equal(app.store.model, API_MODELS_ORDENADOS[0].id, 'and it starts on the first detected model')
   assert.equal(app.detectedModels.length, 2, 'both detected models are kept')
   assert.ok(await waitFor(() => app.store.overlay?.type === 'models'), 'and the model picker opens to choose')
-  // the key is on disk, in ~/.decail/keys.json
-  const file = path.join(DECAIL_TEST_HOME, 'keys.json')
-  assert.equal(JSON.parse(readFileSync(file, 'utf8')).nvidia, 'nvapi-test-123', 'the key is saved')
+  // the key is in the vault of the data folder: encrypted, not in the clear
+  const file = path.join(DECAIL_TEST_HOME, 'keys.vault')
+  const crudo = readFileSync(file, 'utf8')
+  assert.ok(!crudo.includes('nvapi-test-123'), `the key is not in the clear: ${crudo.slice(0, 60)}`)
+  assert.ok(apiKeyOf('nvidia') === 'nvapi-test-123', 'and it comes back decrypted')
   // the menu now shows it connected
   await type(app, '\x1b')
   await type(app, '/connect\r')

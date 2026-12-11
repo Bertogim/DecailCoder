@@ -6,15 +6,18 @@
 // OpenAI-compatible one of build.nvidia.com, so adding another provider is a
 // matter of adding its URLs here.
 //
-// The keys live in ~/.decail/keys.json (DECAIL_HOME moves that folder), one
-// file per machine, plain text: there is no keychain in a terminal. The daemon
-// reads the same file when it answers, so a key typed in one frontend works
-// for every other one without anything traveling over the socket.
+// The keys live in the VAULT of the data folder of the machine (see
+// src/backend/db.js): AES-256-GCM, with a key that only exists on this
+// machine. It is not the OS keychain (there is none in a terminal without
+// dependencies), but a backup or a sync does not leak them in the clear. The
+// daemon reads the same vault when it answers, so a key typed in one frontend
+// works for every other one without anything traveling over the socket.
 // ---------------------------------------------------------------------------
 
-import { readFileSync, writeFileSync, mkdirSync, rmSync } from 'node:fs'
+import { readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
+import { Vault } from '../backend/db.js'
 
 /**
  * The providers of the menu. `ready: false` ones are announced but not
@@ -39,65 +42,99 @@ export const providerById = (id) => PROVIDERS.find((p) => p.id === String(id || 
 
 // --- keys -----------------------------------------------------------------
 
-/** ~/.decail/keys.json (DECAIL_HOME moves the folder, as with the daemon) */
-function keysFile() {
-  const dir = process.env.DECAIL_HOME || path.join(homedir() || tmpdir(), '.decail')
-  return path.join(dir, 'keys.json')
+/** The vault of this machine (the same one the daemon reads) */
+let _vault = null
+let _vaultMarca = null
+function vault() {
+  // the folder can move (DECAIL_HOME): a new one is a new vault
+  const marca = String(process.env.DECAIL_HOME || '')
+  if (!_vault || _vaultMarca !== marca) {
+    _vault = new Vault()
+    _vaultMarca = marca
+  }
+  return _vault
+}
+
+/**
+ * The key of a provider, or null. The first time it also looks in the OLD
+ * plain file (~/.decail/keys.json, or DECAIL_HOME/keys.json): if there is one,
+ * its keys are moved to the vault and the plain file disappears. One migration,
+ * and nothing is left readable in the clear.
+ */
+export function apiKeyOf(providerId) {
+  migrateLegacyKeys()
+  return vault().get(providerId)
 }
 
 /** { providerId: key } of everything saved on this machine */
 export function loadKeys() {
-  try {
-    const data = JSON.parse(readFileSync(keysFile(), 'utf8'))
-    return data && typeof data === 'object' ? data : {}
-  } catch {
-    return {}
-  }
-}
-
-export function apiKeyOf(providerId) {
-  const key = loadKeys()[providerId]
-  return typeof key === 'string' && key.trim() ? key.trim() : null
+  migrateLegacyKeys()
+  const v = vault()
+  const out = {}
+  for (const id of v.ids()) out[id] = v.get(id)
+  return out
 }
 
 /** Saves (or replaces) the key of a provider. Returns the key saved. */
 export function saveApiKey(providerId, key) {
-  const clean = String(key || '').trim()
-  if (!clean) return null
-  const file = keysFile()
-  try {
-    mkdirSync(path.dirname(file), { recursive: true })
-  } catch {
-    /* the folder may already be there */
-  }
-  const all = loadKeys()
-  all[providerId] = clean
-  try {
-    writeFileSync(file, JSON.stringify(all, null, 2), { mode: 0o600 })
-  } catch {
-    return null
-  }
+  const clean = vault().set(providerId, key)
+  if (clean) forgetLegacyKey(providerId)
   return clean
 }
 
 /** Forgets the key of a provider (disconnect). */
 export function forgetApiKey(providerId) {
-  const file = keysFile()
-  const all = loadKeys()
-  if (!(providerId in all)) return false
-  delete all[providerId]
-  try {
-    if (Object.keys(all).length) writeFileSync(file, JSON.stringify(all, null, 2), { mode: 0o600 })
-    else rmSync(file, { force: true })
-  } catch {
-    return false
-  }
-  return true
+  const fuera = vault().delete(providerId)
+  return forgetLegacyKey(providerId) || fuera
 }
 
 /** ids of the providers that have a key on this machine */
 export function connectedProviderIds() {
   return PROVIDERS.filter((p) => apiKeyOf(p.id)).map((p) => p.id)
+}
+
+// --- the old plain file (only to move it to the vault, once) ---------------
+
+function legacyKeysFile() {
+  const dir = process.env.DECAIL_HOME || path.join(homedir() || tmpdir(), '.decail')
+  return path.join(dir, 'keys.json')
+}
+
+let legacyMarca = null
+
+/** Moves the keys of the old plain file to the vault, and erases the file */
+function migrateLegacyKeys() {
+  const marca = String(process.env.DECAIL_HOME || '')
+  if (legacyMarca === marca) return
+  legacyMarca = marca
+  try {
+    const data = JSON.parse(readFileSync(legacyKeysFile(), 'utf8'))
+    if (!data || typeof data !== 'object') return
+    const v = vault()
+    for (const [id, key] of Object.entries(data)) {
+      if (typeof key === 'string' && key.trim() && !v.get(id)) v.set(id, key)
+    }
+    rmSync(legacyKeysFile(), { force: true })
+  } catch {
+    /* there is no old file: nothing to move */
+  }
+}
+
+function forgetLegacyKey(providerId) {
+  try {
+    const file = legacyKeysFile()
+    const data = JSON.parse(readFileSync(file, 'utf8'))
+    if (!data || typeof data !== 'object' || !(providerId in data)) return false
+    delete data[providerId]
+    if (Object.keys(data).length) {
+      writeFileSync(file, JSON.stringify(data, null, 2), { mode: 0o600 })
+    } else {
+      rmSync(file, { force: true })
+    }
+    return true
+  } catch {
+    return false
+  }
 }
 
 /**

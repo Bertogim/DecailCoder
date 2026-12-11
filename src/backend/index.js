@@ -22,6 +22,13 @@
 // there is one, and with the simulated engine when there is not. That seam is
 // the `engine` option of the constructor: a harness plugged in by hand keeps
 // working exactly the same.
+//
+// The state does not live in RAM only: it is saved in the database of the
+// machine (src/backend/db.js), a log of what happens + a periodic snapshot.
+// Opening decail is replaying what the last session left, so a chat that was
+// in the middle of an answer comes back with its half-written text and its
+// pending messages, and a turn that was cut short does not pretend to be
+// still running.
 // ---------------------------------------------------------------------------
 
 import { Store } from '../state/store.js'
@@ -29,6 +36,8 @@ import { textPart, toolPart } from '../state/chat.js'
 import { truncate } from '../core/text.js'
 import { runTurn, Token, seedWelcome, seedDemo } from '../ai/fake.js'
 import { routerEngine } from '../ai/engine.js'
+import { Db, SCHEMA, plainChat, plainMsg, plainText, applyEvent, hydrateStore, emptyState } from './db.js'
+import { ensureConfig } from '../state/config.js'
 
 /** The simulated engine, on its own (a frontend may inject it by hand) */
 export const fakeEngine = { runTurn, Token }
@@ -38,8 +47,11 @@ export class Backend {
    * @param {object}   opts
    * @param {object}   opts.engine  { runTurn(chat, text, ctx, token), Token }
    * @param {Store}    opts.store   injected store (a new one by default)
+   * @param {boolean}  opts.persist save the state in the DB of the machine
+   *                                (false: tests, or a session that forgets)
+   * @param {string}   opts.dir     data folder (the one of the system by default)
    */
-  constructor({ engine = null, store = null } = {}) {
+  constructor({ engine = null, store = null, persist = true, dir = null } = {}) {
     this.store = store || new Store()
     // by default: the router, which reads the store of THIS backend (the one
     // the daemon owns when the turns run in another process)
@@ -60,8 +72,185 @@ export class Backend {
     // last tool result seen per chat: the guides go out with it
     this._tools = new Map()
 
+    // --- the database of the machine --------------------------------------
+    this.db = persist ? new Db(dir) : null
+    // what was already written, to only log the difference
+    this._imagen = { chats: new Map(), meta: null }
+    this._timerPersist = null
+    // the state of the disk is already in memory (the constructor restores)
+    this._restaurado = false
+    // the placeholder of the data folder (models and agents): written, not
+    // read yet (src/state/config.js)
+    if (this.db) ensureConfig(dir)
+    this.restore()
+
     // every change of the store is also an event for the frontends
-    this.store.on((reason) => this.emit({ type: 'change', reason }))
+    this.store.on((reason) => {
+      this.schedulePersist()
+      this.emit({ type: 'change', reason })
+    })
+  }
+
+  // ------------------------------------------------------------------ disco
+
+  /**
+   * Opening: what the last session left (snapshot + the log after it). With
+   * nothing saved, the demo state is seeded as always.
+   */
+  restore() {
+    if (!this.db) return false
+    if (this._restaurado) return true
+    let saved = null
+    try {
+      saved = this.db.load()
+    } catch {
+      saved = null
+    }
+    if (!saved) return false
+    const state = { ...emptyState(), ...(saved.state || {}) }
+    for (const ev of saved.events || []) applyEvent(state, ev)
+    if (!state.chats.length && !state.workspaces.length) return false
+    this._restaurado = true
+    hydrateStore(this.store, state)
+    this.pending = (state.pending || []).map((p) => ({ ...p }))
+    // what had been accepted and was never answered comes back as a GUIDE:
+    // it waits in the panel and the user sends it (or it goes out with the
+    // next turn). A turn does not resume on its own: the process that was
+    // answering it is gone
+    for (const r of state.ready || []) {
+      this.pending.push({ text: r.text, kind: 'hint', chatId: r.chatId, at: Date.now() })
+    }
+    this.ready = []
+    this.db.state = this.snapshot()
+    this._imagen = { chats: new Map(), meta: null }
+    return true
+  }
+
+  /** The state as it is saved (the same shape that travels to a frontend) */
+  snapshot() {
+    return {
+      v: SCHEMA,
+      ...emptyState(),
+      agent: this.store.agent,
+      provider: this.store.provider,
+      model: this.store.model,
+      cwd: this.store.cwd,
+      theme: this.store.theme?.name || null,
+      activeWorkspace: this.store.activeWorkspace,
+      activeId: this.store.activeId,
+      workspaces: this.store.workspaces.map((w) => ({ ...w })),
+      chats: this.store.chats.map(plainChat),
+      pending: this.pending.map((p) => ({ ...p })),
+      // accepted but never answered: the session ended in the middle
+      ready: this.ready.map((r) => ({ ...r })),
+    }
+  }
+
+  /** Saves now (the last message whole) and starts a clean snapshot */
+  flush() {
+    if (!this.db) return false
+    this.persist()
+    return this.db.compact(this.snapshot())
+  }
+
+  /**
+   * The difference against what is written goes to the log: a new message
+   * whole, a streamed answer as its CHUNKS (small lines) and the settings
+   * when they move. Debounced: a turn emits on every word and the disk does
+   * not need to see each one.
+   */
+  schedulePersist(retraso = 400) {
+    if (!this.db || this._timerPersist) return
+    this._timerPersist = setTimeout(() => {
+      this._timerPersist = null
+      this.persist()
+    }, retraso)
+    // a timer must not keep the process alive on its own
+    this._timerPersist.unref?.()
+  }
+
+  /** Writes what changed to the log (and compacts when it grows) */
+  persist() {
+    if (!this.db) return false
+    const antes = this._imagen
+    let algo = false
+
+    // --- settings, workspaces and pending (small: they travel whole) -------
+    const meta = {
+      agent: this.store.agent,
+      provider: this.store.provider,
+      model: this.store.model,
+      cwd: this.store.cwd,
+      theme: this.store.theme?.name || null,
+      activeWorkspace: this.store.activeWorkspace,
+      activeId: this.store.activeId,
+      workspaces: this.store.workspaces.map((w) => ({ ...w })),
+      pending: this.pending.map((p) => ({ ...p })),
+      ready: this.ready.map((r) => ({ ...r })),
+    }
+    if (JSON.stringify(meta) !== antes.meta) {
+      algo = this.db.log({ t: 'meta', ...meta }) || algo
+      antes.meta = JSON.stringify(meta)
+    }
+
+    // --- the chats ---------------------------------------------------------
+    const vivos = new Set()
+    for (const chat of this.store.chats) {
+      vivos.add(chat.id)
+      const previo = antes.chats.get(chat.id)
+      if (!previo) {
+        algo = this.db.log({ t: 'chat-new', chat: plainChat(chat) }) || algo
+        antes.chats.set(chat.id, this.imagenDe(chat))
+        continue
+      }
+      // messages that were not there
+      if (chat.messages.length > previo.count) {
+        for (const m of chat.messages.slice(previo.count)) {
+          algo = this.db.log({ t: 'msg', chatId: chat.id, msg: plainMsg(m) }) || algo
+        }
+      }
+      // the last one, growing (a streamed answer) or rewritten (a tool)
+      const last = chat.messages[chat.messages.length - 1]
+      if (last && last.id === previo.lastId) {
+        const ahora = plainText(last)
+        if (ahora.length > previo.lastText.length && ahora.startsWith(previo.lastText)) {
+          algo = this.db.log({ t: 'chunk', chatId: chat.id, msgId: last.id, text: ahora.slice(previo.lastText.length) }) || algo
+        } else if (ahora !== previo.lastText) {
+          algo = this.db.log({ t: 'msg-set', chatId: chat.id, msg: plainMsg(last) }) || algo
+        }
+      }
+      // its data: title, agent, model, busy
+      const campos = {}
+      if (chat.title !== previo.title) campos.title = chat.title
+      if (chat.agent !== previo.agent) campos.agent = chat.agent
+      if (chat.model !== previo.model) campos.model = chat.model
+      if (chat.busy !== previo.busy) campos.busy = chat.busy
+      if (Object.keys(campos).length) {
+        algo = this.db.log({ t: 'chat-patch', id: chat.id, fields: campos }) || algo
+      }
+      antes.chats.set(chat.id, this.imagenDe(chat))
+    }
+    // and the ones that are gone
+    for (const id of [...antes.chats.keys()]) {
+      if (vivos.has(id)) continue
+      algo = this.db.log({ t: 'chat-del', id }) || algo
+      antes.chats.delete(id)
+    }
+    return algo
+  }
+
+  /** What a chat looked like the last time it was written */
+  imagenDe(chat) {
+    const last = chat.messages[chat.messages.length - 1]
+    return {
+      count: chat.messages.length,
+      lastId: last?.id || null,
+      lastText: last ? plainText(last) : '',
+      title: chat.title,
+      agent: chat.agent,
+      model: chat.model,
+      busy: chat.busy,
+    }
   }
 
   // ------------------------------------------------------------------ events
@@ -91,9 +280,14 @@ export class Backend {
 
   /** First-run state: a couple of workspaces with chats to look at.
    * Idempotent: when the daemon is already running, another frontend
-   * connecting does not reset the state it has. */
+   * connecting does not reset the state it has. Nor when the database
+   * brought something back: what came from disk wins over the demo. */
   seed() {
     if (this.seeded) return
+    // the constructor already restored what there was: re-hydrating now would
+    // replace live chats with what was saved a moment ago
+    if (this._restaurado) return
+    if (this.restore()) return
     this.seeded = true
     this.store.ensureWorkspace('decail')
     const a = this.store.newChat({ title: 'welcome', agent: 'build' })
@@ -116,10 +310,16 @@ export class Backend {
     this.estimateUsage()
   }
 
-  /** Shutdown: every turn in course stops (the transport goes away) */
+  /** Shutdown: every turn in course stops and what is left is saved */
   close() {
     for (const chat of this.store.chats) chat.token?.abort()
     this.listeners.clear()
+    if (this._timerPersist) {
+      clearTimeout(this._timerPersist)
+      this._timerPersist = null
+    }
+    // a clean exit folds the log into a fresh snapshot
+    this.flush()
   }
 
   // ------------------------------------------------------------------ chats

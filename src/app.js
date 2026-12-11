@@ -15,6 +15,7 @@ import { renderOverlay, moveOverlay, scrollOverlay } from './ui/overlays.js'
 import { Store, WORKSPACE_COLORS } from './state/store.js'
 import { TextBuffer } from './ui/editor.js'
 import { matchCommands, commands, runCommand, helpItems } from './commands.js'
+import { AGENTS, agentById, nextAgent } from './agents.js'
 import { fileTree } from './ai/fake.js'
 import { PROVIDERS, providerById, apiKeyOf, saveApiKey, forgetApiKey, listModels } from './ai/providers.js'
 import { themes } from '../themes/index.js'
@@ -42,8 +43,9 @@ export class App {
     this.in = opts.stdin || process.stdin
     this.screen = new Screen(this.out, { use256: !!opts.use256 })
     // the backend owns the state and the turns: this TUI is one more frontend
-    // on top of it (a web one would only need the same events + calls)
-    this.backend = opts.backend || new Backend()
+    // on top of it (a web one would only need the same events + calls).
+    // `persist:false` (the tests) leaves the session in RAM only
+    this.backend = opts.backend || new Backend({ persist: opts.persist !== false })
 
     // initial theme from the CLI: --theme=nord
     const themeArg = (opts.args || []).find((a) => a.startsWith('--theme='))
@@ -455,8 +457,11 @@ export class App {
       case 'enter':
         return this.submit()
       case 'tab':
-      case 'shift+tab':
+      case 'shift+tab': {
+        // ⇧tab goes backwards through the catalog
+        this.agentDir = name === 'shift+tab' ? -1 : 1
         return this.toggleAgent()
+      }
       case 'backspace':
         this.buffer.backspace()
         this.syncInputHeight()
@@ -874,6 +879,9 @@ export class App {
         } else if (ov.type === 'connect') {
           this.connectPick((ov.items || [])[ov.index])
           return
+        } else if (ov.type === 'agents') {
+          this.agentPick((ov.items || [])[ov.index])
+          return
         } else if (ov.type === 'msg-actions') {
           this.msgActionRun((ov.items || [])[ov.index])
         }
@@ -1043,11 +1051,45 @@ export class App {
   }
 
   toggleAgent() {
+    // tab / ⇧tab walk through the WHOLE catalog: two agents today, more later
+    const next = nextAgent(this.store.agent, this.agentDir || 1)
+    this.applyAgent(next.id)
+  }
+
+  /** Puts an agent in charge (the store, the active chat and the footer) */
+  applyAgent(id) {
+    const agent = agentById(id)
+    if (!agent) return
+    this.store.setAgent(agent.id)
     const chat = this.store.active
-    const next = this.store.agent === 'build' ? 'plan' : 'build'
-    this.store.setAgent(next)
-    if (chat) chat.agent = next
-    this.setStatus(`mode ${next}`, 'info')
+    if (chat) chat.agent = agent.id
+    this.setStatus(`mode ${agent.id}`, 'info')
+  }
+
+  /** Picker of agents (/agent): a row per agent, with the current one marked */
+  openAgentPicker() {
+    const items = AGENTS.map((a) => ({
+      id: a.id,
+      label: a.name,
+      desc: a.desc,
+      // a ✓ marks the one in charge, on the right of the row
+      shortcut: a.id === this.store.agent ? '✓' : '',
+    }))
+    this.store.openOverlay({
+      type: 'agents',
+      minWidth: 54,
+      index: Math.max(0, AGENTS.findIndex((a) => a.id === this.store.agent)),
+      scrollTop: 0,
+      items,
+    })
+  }
+
+  /** ⏎ (or a click) on a row of the agent picker */
+  agentPick(item) {
+    if (!item || !item.id) return
+    this.applyAgent(item.id)
+    this.showToast(`mode ${item.id}`, 'ok')
+    this.store.closeOverlay()
   }
 
   /** Click on a chip of the bottom bar: the model chip opens the picker, the mode chip toggles build/plan */
@@ -1864,6 +1906,10 @@ export class App {
     if (ov.type === 'connect') {
       if (ev.name === 'd' || ev.text === 'd') return this.connectForget(items[ov.index]?.id)
     }
+    // in the agent picker: ⏎ puts that mode in charge
+    if (ov.type === 'agents' && ev.name === 'enter') {
+      return this.agentPick(items[ov.index])
+    }
     // in the workspace picker: r rename · c color · p path · x close the selected one
     if (ov.type === 'workspaces') {
       if (ev.name === 'r' || ev.text === 'r') return this.openWsRename(items[ov.index])
@@ -1948,6 +1994,10 @@ export class App {
         }
         if (ov.type === 'connect') {
           this.connectPick(items[ov.index])
+          return
+        }
+        if (ov.type === 'agents') {
+          this.agentPick(items[ov.index])
           return
         }
         if (ov.type === 'msg-actions') {

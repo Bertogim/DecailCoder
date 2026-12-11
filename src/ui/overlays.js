@@ -43,6 +43,7 @@ function hintOf(overlay) {
   if (overlay.type === 'sessions') return ' ↑↓ move   ⏎ open   x close   esc exit '
   if (overlay.type === 'workspaces') return ' ↑↓ move   ⏎ switch   r rename   c color   p path   x close   esc exit '
   if (overlay.type === 'msg-actions') return ' ↑↓ move   ⏎ apply   esc cancel '
+  if (overlay.type === 'agents') return ' ↑↓ move   ⏎ choose   esc close '
   if (overlay.type === 'connect') return ' ↑↓ move   ⏎ connect   d disconnect   esc close '
   return ' ↑↓ move   ⏎ select   esc close '
 }
@@ -124,8 +125,11 @@ export function renderOverlay(screen, t, overlay, width, height) {
     return { vis: out, used }
   }
   let { vis, used } = ventana(top)
-  // the marked row is always in the window, whatever the estimate said
-  if (vis.length && !vis.includes(sel)) {
+  // the marker never disappears: with the real counts now known, it sticks to
+  // the edge it would lose (the same rule the wheel applies, but exact)
+  if (vis.length && sel > vis[vis.length - 1]) {
+    overlay.index = vis[vis.length - 1]
+  } else if (sel < top) {
     top = sel
     ;({ vis, used } = ventana(top))
   }

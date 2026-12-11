@@ -44,6 +44,8 @@ const app = new App({
   out: makeFakeOut({ columns: width, rows: height }),
   stdin: makeFakeIn(),
   args: theme === true ? [] : [`--theme=${theme}`],
+  // it paints one frame: nothing is written to the data folder
+  persist: false,
 })
 
 await app.start()

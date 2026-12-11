@@ -49,7 +49,7 @@ async function waitFor(fn, timeout = 8000, step = 25) {
 
 const SOCKET = path.join(tmpdir(), `decail-daemon-test-${process.pid}.sock`)
 
-const backend = new Backend()
+const backend = new Backend({ persist: false })
 backend.seed()
 const server = new BackendServer({ backend, socketPath: SOCKET })
 await server.listen()
@@ -251,7 +251,7 @@ try {
 // a file nobody answers: the daemon before us died without saying goodbye
 writeFileSync(SOCKET2, 'not a socket')
 
-const otroBackend = new Backend()
+const otroBackend = new Backend({ persist: false })
 otroBackend.seed()
 const otroServer = new BackendServer({ backend: otroBackend, socketPath: SOCKET2 })
 await ok('a leftover socket is taken over, not fought over', async () => {
@@ -264,7 +264,7 @@ await ok('a leftover socket is taken over, not fought over', async () => {
 
 // and when there IS a live daemon on that path, the new one says so instead
 await ok('a live socket is reported, not stolen', async () => {
-  const tercero = new BackendServer({ backend: new Backend(), socketPath: SOCKET2 })
+  const tercero = new BackendServer({ backend: new Backend({ persist: false }), socketPath: SOCKET2 })
   let err = null
   try {
     await tercero.listen()

@@ -15,6 +15,7 @@ export const commands = [
   { label: '/workspace', desc: 'workspace picker (create, switch or edit)', shortcut: '^⇧←→', run: 'workspace-list' },
   { label: '/workspace <name>', desc: 'creates or switches to it directly', run: 'workspace' },
   { label: '/cd', desc: 'browse to another folder (starts where you are)', run: 'cd' },
+  { label: '/agent', desc: 'agent (mode) picker', shortcut: '⇧tab', run: 'agent-list' },
   { label: '/agent build', desc: 'build mode (reads and writes)', shortcut: 'tab', run: 'agent-build' },
   { label: '/agent plan', desc: 'plan mode (read only)', shortcut: '⇧tab', run: 'agent-plan' },
   { label: '/model', desc: 'AI model picker', shortcut: '^d', run: 'model-list' },
@@ -86,13 +87,14 @@ export async function runCommand(app, name, arg) {
     case 'workspace-list':
       app.openWorkspacePicker()
       break
+    case 'agent-list':
+      app.openAgentPicker()
+      break
     case 'agent-build':
-      store.setAgent('build')
-      chat.agent = 'build'
+      app.applyAgent('build')
       break
     case 'agent-plan':
-      store.setAgent('plan')
-      chat.agent = 'plan'
+      app.applyAgent('plan')
       break
     case 'model-list':
       app.openModelPicker()
@@ -154,6 +156,8 @@ export function helpItems() {
     { label: 'CTRL+T', desc: 'new chat in another tab', shortcut: 'ctrl+t' },
     { label: 'CTRL+G', desc: 'theme picker', shortcut: 'ctrl+g' },
     { label: 'Tab', desc: 'complete a command (/) or a file (@)', shortcut: 'tab' },
+    { label: 'Tab / SHIFT+Tab', desc: 'change agent (mode): build · plan', shortcut: 'tab' },
+    { label: '/agent', desc: 'agent picker: build · plan (more agents later)', shortcut: 'slash' },
     { label: 'CTRL+W', desc: 'close the current chat', shortcut: 'ctrl+w' },
     { label: 'CTRL+S', desc: 'session picker: open or close any chat', shortcut: 'ctrl+s' },
     { label: 'CTRL+D', desc: 'AI model picker', shortcut: 'ctrl+d' },

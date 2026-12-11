@@ -145,8 +145,11 @@ export function renderPopup(screen, t, layout, popup) {
     return { vis: out, used }
   }
   let { vis, used } = ventana(top)
-  // the marked row is always in the window, whatever the estimate said
-  if (vis.length && !vis.includes(sel)) {
+  // the marker never disappears: with the real counts now known, it sticks to
+  // the edge it would lose (the same rule the wheel applies, but exact)
+  if (vis.length && sel > vis[vis.length - 1]) {
+    popup.index = vis[vis.length - 1]
+  } else if (sel < top) {
     top = sel
     ;({ vis, used } = ventana(top))
   }

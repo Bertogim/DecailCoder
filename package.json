@@ -8,7 +8,7 @@
   },
   "scripts": {
     "start": "node bin/deca.js",
-    "test": "node scripts/test.js && node scripts/test-daemon.js",
+    "test": "node scripts/test.js && node scripts/test-daemon.js && node scripts/test-db.js",
     "render-test": "node scripts/render-test.js"
   },
   "engines": {
