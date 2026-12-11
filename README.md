@@ -88,6 +88,7 @@ opens the picker and the mode one toggles `build`/`plan`.
 | `CTRL+C` (or `^q`) | exit |
 | move the mouse | over a tab: it lightens · over an own message: it glows |
 | move the mouse | over a button (chips, `<` `>` `+`, `⧉` `✓` `✗`, tabs): it is marked as selected |
+| move the mouse | over a row of a dialog: it is selected, as with the arrows (the theme and model pickers preview it) |
 | hold | any button down: it glows while held (release = click) |
 | click | on the top tab |
 | click | on the workspace name (top left): workspace picker |

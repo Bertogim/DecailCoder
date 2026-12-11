@@ -1829,6 +1829,38 @@ await okAsync('clicking the workspace name (top left) opens its picker', async (
   app.destroy()
 })
 
+await okAsync('hovering a row of a dialog selects it (and previews, like the arrows)', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/workspace\r')
+  assert.equal(app.store.overlay?.type, 'workspaces')
+  app.render()
+  const rows = app.overlayZones
+  assert.ok(rows.length >= 2, 'each row has its zone')
+  assert.equal(app.store.overlay.index, 0)
+  // the mouse over a row selects it, as the arrows would
+  await type(app, `\x1b[<35;${rows[1].x + 3};${rows[1].y + 1}M`)
+  assert.equal(app.store.overlay.index, 1, 'the row under the mouse is selected')
+  app.render()
+  assert.notEqual(
+    app.screen.cells[rows[1].y][rows[1].x + 3].key,
+    app.screen.cells[rows[0].y][rows[0].x + 3].key,
+    'the hovered row is drawn as selected',
+  )
+  // the theme picker previews on hover, exactly like the arrows do
+  await type(app, '\x1b')
+  await type(app, '/theme\r')
+  app.render()
+  const trows = app.overlayZones
+  const before = app.store.theme.name
+  assert.ok(trows.length > 2, `the picker must have rows: ${trows.length}`)
+  await type(app, `\x1b[<35;${trows[2].x + 3};${trows[2].y + 1}M`)
+  assert.notEqual(app.store.theme.name, before, 'hovering previews the theme')
+  await type(app, '\x1b')
+  assert.equal(app.store.theme.name, before, 'esc leaves the one there was before')
+  app.destroy()
+})
+
 await okAsync('the + button also lightens on hover', async () => {
   const app = makeApp()
   await app.start()

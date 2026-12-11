@@ -614,10 +614,32 @@ export class App {
   }
 
   /**
-   * Mouse motion (no button): lightens the tab or the own-message box that is
-   * underneath, and marks the chips / pending buttons as selected.
+   * Mouse motion (no button): over a dialog the option under the mouse is
+   * selected (as the arrows would); outside, it lightens the tab or the
+   * own-message box underneath and marks the chips / pending buttons.
    */
   onHover(ev) {
+    // --- with a dialog open nothing behind it is hovered: the top layer
+    // rules, the same as with clicks
+    const ov = this.store.overlay
+    if (ov && ov.items && ov.items.length) {
+      const zone = this.overlayZones.find((z) => ev.y === z.y && ev.x >= z.x && ev.x < z.x + z.w)
+      if (zone && zone.index !== ov.index) {
+        ov.index = zone.index
+        this.previewThemeAt(ov.index)
+        this.previewModelAt(ov.index)
+        this.scheduleRender()
+      }
+      // anything that was highlighted below stays clean while the dialog is up
+      if (this.hoverTab || this.hoverBtn || this.hoverMsgId) {
+        this.hoverTab = null
+        this.hoverBtn = null
+        this.hoverMsgId = null
+        this.scheduleRender()
+      }
+      return
+    }
+
     const layout = this.currentLayout()
     let changed = false
 
