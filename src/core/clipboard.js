@@ -1,5 +1,6 @@
 // ---------------------------------------------------------------------------
-// clipboard.js — copy to the clipboard without depending on anything external
+// clipboard.js — copy to (and paste from) the clipboard without depending on
+// anything external
 //
 // Chain of attempts, best to worst:
 //   1. system tools if present: wl-copy, xclip, xsel, pbcopy…
@@ -7,6 +8,11 @@
 //      clipboard (needs NO installed program).
 //   3. if nothing works it returns an error -> the UI shows the failure,
 //      never a fake success.
+//
+// Reading is only possible with the system tools (wl-paste, xclip -o, pbpaste):
+// OSC 52 writes, it does not read. That is why decail grabs ⌃V itself: the
+// keyboard protocol reports it to the app instead of letting the terminal
+// paste, and without this the user could not paste at all.
 // ---------------------------------------------------------------------------
 
 import { spawnSync } from 'node:child_process'
@@ -20,6 +26,21 @@ const TOOLS = [
   { cmd: 'clip.exe', args: [], name: 'clip.exe' },
   { cmd: 'termux-clipboard-set', args: [], name: 'termux' },
 ]
+
+/** The same tools, reading instead of writing */
+const READ_TOOLS = [
+  { cmd: 'wl-paste', args: ['--no-newline'], name: 'wl-paste' },
+  { cmd: 'xclip', args: ['-selection', 'clipboard', '-o'], name: 'xclip' },
+  { cmd: 'xsel', args: ['--clipboard', '--output'], name: 'xsel' },
+  { cmd: 'pbpaste', args: [], name: 'pbpaste' },
+  { cmd: 'powershell', args: ['-NoProfile', '-Command', 'Get-Clipboard'], name: 'powershell' },
+]
+
+/** Test seam: replaces the reader (no clipboard in the tests) */
+let lector = null
+export function setClipboardReader(fn) {
+  lector = fn
+}
 
 /** Is the command in the PATH? (never runs it) */
 export function hasCommand(cmd) {
@@ -128,6 +149,45 @@ function defaultRun(tool, text) {
     killSignal: 'SIGKILL',
     stdio: ['pipe', 'ignore', 'ignore'],
   })
+}
+
+/** First tool that can READ, or null */
+function findReadTool() {
+  for (const tool of READ_TOOLS) {
+    if (hasCommand(tool.cmd)) return tool
+  }
+  return null
+}
+
+function defaultRead(tool) {
+  return spawnSync(tool.cmd, tool.args, {
+    encoding: 'utf8',
+    timeout: 1200,
+    killSignal: 'SIGKILL',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+}
+
+/**
+ * What the system clipboard has, or null when there is no way to read it (or
+ * it is empty). The final newline of pbpaste/xclip is dropped: it is not part
+ * of what was copied.
+ */
+export function readFromClipboard(deps = {}) {
+  if (lector) return lector()
+  const find = deps.findTool || findReadTool
+  const run = deps.run || defaultRead
+  const tool = find()
+  if (!tool) return null
+  try {
+    const r = run(tool)
+    if (r && r.status === 0 && typeof r.stdout === 'string' && r.stdout.length) {
+      return r.stdout.replace(/\r?\n$/, '')
+    }
+  } catch {
+    /* without DISPLAY or without a session there is nothing to read */
+  }
+  return null
 }
 
 export default copyToClipboard

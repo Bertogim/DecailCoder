@@ -24,7 +24,7 @@ import {
   KEYBOARD_ENHANCED_ON, KEYBOARD_ENHANCED_OFF,
 } from './core/ansi.js'
 import { truncate, strWidth } from './core/text.js'
-import { copyToClipboard } from './core/clipboard.js'
+import { copyToClipboard, readFromClipboard } from './core/clipboard.js'
 import { renderToasts } from './ui/toast.js'
 import { Backend } from './backend/index.js'
 import { listDirs, parentDir, shortPath, toAbsDir, isDir, baseName } from './state/fsdir.js'
@@ -366,8 +366,7 @@ export class App {
     this.rest = rest
     for (const ev of events) {
       if (ev.type === 'paste') {
-        this.buffer.insert(ev.text)
-        this.afterEdit()
+        this.pegar(ev.text)
       } else if (ev.type === 'key') {
         this.onKey(ev)
       } else if (ev.type === 'mouse') {
@@ -377,8 +376,74 @@ export class App {
     this.scheduleRender()
   }
 
+  /**
+   * Where a paste goes: the field of the dialog that is open (an API key, a
+   * new name, the path line) or, with nothing open, the chat box. Before, a
+   * paste always ended up in the chat box, and pasting a key was impossible.
+   */
+  pegar(texto) {
+    const limpio = String(texto ?? '').replace(/\r\n/g, '\n')
+    if (!limpio) return
+    const ov = this.store.overlay
+    if (ov?.type === 'ws-rename' || ov?.type === 'connect-key') {
+      // a key or a name is ONE line: the newlines of a paste make no sense
+      ov.input.insert(limpio.replace(/[\r\n]/g, ''))
+      ov.input.end()
+      this.scheduleRender()
+      return
+    }
+    if (ov?.type === 'cd') {
+      // the path line: the first character clears the field, as when typing
+      if (!ov.edit) ov.input.value = ''
+      ov.edit = true
+      ov.input.insert(limpio.replace(/[\r\n]/g, ''))
+      this.scheduleRender()
+      return
+    }
+    this.buffer.insert(limpio)
+    this.syncInputHeight()
+    this.afterEdit()
+  }
+
+  /**
+   * ⌃V / ⌃⇧V. The keyboard protocol (which ⇧⏎ needs) reports the shortcut to
+   * the app instead of letting the terminal paste, so the clipboard is read
+   * here, with the same tools the copy uses.
+   */
+  pegarDelPortapapeles() {
+    const texto = readFromClipboard()
+    if (texto && texto.trim()) {
+      this.pegar(texto)
+      this.showToast('pasted', 'ok')
+      return
+    }
+    this.showToast('cannot read the clipboard (needs xclip, xsel, wl-paste or pbpaste)', 'warn')
+  }
+
+  /**
+   * A text selection with the mouse is dropped by the keyboard: you are no
+   * longer selecting. A release that never arrived (the mouse went out of the
+   * window) used to leave the whole answer painted for ever.
+   */
+  clearStaleSelection() {
+    const chat = this.store.active
+    if (this.selecting || this.scrollDrag) return false
+    if (!chat?.selection) return false
+    chat.selection = null
+    chat.selecting = false
+    this.scheduleRender()
+    return true
+  }
+
   onKey(ev) {
     const name = ev.name
+
+    // ⌃V / ⌃⇧V: paste. It goes FIRST: with a dialog open (an API key, a name)
+    // the shortcut belongs to its field, and the chat box must not get it
+    if (ev.ctrl && (name === 'v' || name === 'V')) return this.pegarDelPortapapeles()
+
+    // a selection with the mouse that is left painted is dropped by typing
+    this.clearStaleSelection()
 
     // --- dialog open: it only navigates ---------------------------------------
     if (this.store.overlay) {
@@ -895,6 +960,8 @@ export class App {
     }
 
     // the wheel over the tab bar scrolls the tab window
+    // scrolling is not selecting either: a selection left painted goes away
+    this.clearStaleSelection()
     if ((ev.button === 'wheelUp' || ev.button === 'wheelDown') && ev.y === this.currentLayout().tabbar.y) {
       return this.store.scrollTabs(ev.button === 'wheelUp' ? -1 : 1)
     }

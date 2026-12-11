@@ -13,7 +13,7 @@ node bin/deca.js --theme=nord    # start with another theme
 node bin/deca.js --256           # for terminals without truecolor
 node bin/deca.js backend stop    # stop the background backend
 node bin/deca.js                 # /connect: talk to a real model (NVIDIA)
-npm test                         # 147 TUI + 13 daemon + 15 db tests
+npm test                         # 150 TUI + 13 daemon + 16 db tests
 node scripts/render-test.js --overlay=themes   # see one frame without a TTY
 ```
 
@@ -239,6 +239,21 @@ The order of attempts (`src/core/clipboard.js`) is:
 
 Everything has a 1.5 s timeout, so `xclip`/`xsel` without `DISPLAY` do not hang
 the app.
+
+### Pasting (⌃V)
+
+`⇧⏎` needs the keyboard protocol, and with it on the terminal **reports ⌃V to
+the app instead of pasting**. So decail does the pasting itself: ⌃V and ⌃⇧V read
+the system clipboard (`wl-paste`, `xclip -o`, `xsel`, `pbpaste`, `powershell` on
+Windows) and put it where it belongs:
+
+- with a dialog open that has a field (the API key of `/connect`, the name of a
+  workspace, the path line of `/cd`), it goes THERE
+- with nothing open, in the chat box, as always
+
+A paste that arrives from the terminal itself (the middle mouse button, or the
+shortcut in terminals that keep it) goes to the same place: it never lands in
+the chat box while you are typing an API key.
 
 ### Scroll bar
 

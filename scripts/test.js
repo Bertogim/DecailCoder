@@ -18,6 +18,7 @@ import { themeNames } from '../themes/index.js'
 import { helpItems } from '../src/commands.js'
 import { apiKeyOf, forgetApiKey, setFetchImpl } from '../src/ai/providers.js'
 import { styleToSgr } from '../src/core/ansi.js'
+import { setClipboardReader } from '../src/core/clipboard.js'
 
 let passed = 0
 let failed = 0
@@ -73,6 +74,7 @@ async function type(app, data, wait = 0) {
   for (const ev of events) {
     if (ev.type === 'key') app.onKey(ev)
     else if (ev.type === 'mouse') app.onMouse(ev)
+    else if (ev.type === 'paste') app.pegar(ev.text)
   }
   if (wait) await new Promise((r) => setTimeout(r, wait))
 }
@@ -2184,6 +2186,83 @@ const fakeFetch = async (url, init = {}) => {
 }
 
 setFetchImpl(fakeFetch)
+
+await okAsync('a paste goes into the api key prompt, not into the chat box', async () => {
+  const app = makeApp()
+  await app.start()
+  app.openConnect()
+  app.connectPick(app.store.overlay.items[0]) // nvidia -> the key prompt
+  assert.equal(app.store.overlay?.type, 'connect-key')
+  // what the terminal sends when you paste (⌃V or ⌃⇧V)
+  await type(app, '\x1b[200~nvapi-1234567890abcdef\x1b[201~')
+  assert.equal(app.store.overlay.input.value, 'nvapi-1234567890abcdef', 'it lands in the prompt')
+  assert.equal(app.buffer.value, '', 'and the chat box stays empty')
+  // and the key never paints in the clear
+  app.render()
+  const fila = app.screen.toPlain().find((l) => l.includes('api key:'))
+  assert.ok(!fila.includes('nvapi-'), 'masked, as always')
+  app.destroy()
+})
+
+await okAsync('⌃V / ⌃⇧V paste from the system clipboard (the terminal keeps the shortcut)', async () => {
+  // the keyboard protocol reports ⌃V to the app: here we read the clipboard
+  setClipboardReader(() => 'nvapi-del-portapapeles')
+  try {
+    const app = makeApp()
+    await app.start()
+    app.openConnect()
+    app.connectPick(app.store.overlay.items[0])
+    await type(app, '\x16') // ⌃V
+    assert.equal(app.store.overlay.input.value, 'nvapi-del-portapapeles', '⌃V pastes')
+    // ⌃⇧V: the parser gives it as ctrl+shift+V
+    app.store.overlay.input.value = ''
+    await type(app, '\x1b[86;6u')
+    assert.equal(app.store.overlay.input.value, 'nvapi-del-portapapeles', 'and ⌃⇧V too')
+    assert.equal(app.buffer.value, '', 'the chat box does not get it')
+    // in the chat box it pastes there, of course
+    await type(app, '\x1b') // close the prompt
+    await type(app, '\x16')
+    assert.equal(app.buffer.value, 'nvapi-del-portapapeles', 'in the box it goes to the box')
+    // and with no way to read it, it says so instead of pretending
+    setClipboardReader(() => null)
+    app.buffer.value = ''
+    await type(app, '\x16')
+    assert.ok(app.toast && /cannot read the clipboard/.test(app.toast.text), `notice: ${app.toast?.text}`)
+    app.destroy()
+  } finally {
+    setClipboardReader(null)
+  }
+})
+
+await okAsync('a text selection left painted is dropped by the keyboard', async () => {
+  const app = makeApp()
+  await app.start()
+  await waitFor(() => app.store.active.messages.length >= 3, 3000)
+  app.store.active.scroll = app.msgRender.maxScroll
+  app.render()
+  // a selection that never got its release (the mouse left the window)
+  const chat = app.store.active
+  chat.selection = { a: { line: 2, col: 0 }, b: { line: 8, col: 5 } }
+  app.render()
+  const painted = app.screen.toPlain().some((l) => l.trim().length)
+  assert.ok(painted, 'the history is on screen')
+  // there are cells with the selection background
+  const conFondo = app.screen.cells.flat().some((c) => c?.key.split('|')[1] === app.store.theme.selection.bg)
+  assert.ok(conFondo, 'the selection is painted')
+  // typing drops it: you are no longer selecting
+  await type(app, 'x')
+  await type(app, '\x7f') // borra la x
+  assert.equal(chat.selection, null, 'the selection is gone')
+  // and the wheel too
+  chat.selection = { a: { line: 2, col: 0 }, b: { line: 8, col: 5 } }
+  app.render()
+  await type(app, '\x1b[<64;50;8M') // wheel up over the history
+  assert.equal(chat.selection, null, 'and with the wheel')
+  app.destroy()
+})
+
+// ---------------------------------------------------------------------------
+console.log('\napp: /connect and real providers')
 
 await okAsync('/connect opens the menu of providers (only nvidia is connectable)', async () => {
   const app = makeApp()
