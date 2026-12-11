@@ -1984,8 +1984,9 @@ await okAsync('ctrl+d opens the model picker, with preview', async () => {
   await app.start()
   await type(app, '\x04') // ctrl+d
   assert.equal(app.store.overlay?.type, 'models')
-  assert.equal(app.store.overlay.items.length, 1, 'only the local engine until something is connected')
+  assert.equal(app.store.overlay.items.length, 2, 'the local engine + the way to connect')
   assert.equal(app.store.overlay.items[0].label, 'decail-1')
+  assert.equal(app.store.overlay.items[1].label, '+ connect', 'at the very bottom')
   await type(app, '\r')
   assert.equal(`${app.store.provider}/${app.store.model}`, 'decail/decail-1')
   // esc restaura el anterior
@@ -1997,6 +1998,32 @@ await okAsync('ctrl+d opens the model picker, with preview', async () => {
   assert.equal(`${app2.store.provider}/${app2.store.model}`, original, 'esc must restore')
   app2.destroy()
   app.destroy()
+})
+
+await okAsync('"+ connect" at the bottom of the picker goes to the provider menu', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '\x04') // ctrl+d
+  const connect = app.store.overlay.items.find((i) => i.nuevo)
+  assert.ok(connect, 'the row is there')
+  assert.equal(app.store.overlay.items.at(-1).label, '+ connect', 'and it is the last one')
+  // bajando hasta ella no cambia el modelo: no es un modelo
+  while (app.store.overlay.index < app.store.overlay.items.length - 1) await type(app, '\x1b[B')
+  assert.equal(app.store.overlay.index, app.store.overlay.items.length - 1)
+  assert.equal(`${app.store.provider}/${app.store.model}`, 'decail/decail-1', 'it paints nothing')
+  // ⏎ sobre ella: a la pestaña de connect
+  await type(app, '\r')
+  assert.equal(app.store.overlay?.type, 'connect', 'it redirects to the provider menu')
+  app.destroy()
+  // y un clic en la fila hace lo mismo
+  const app2 = makeApp()
+  await app2.start()
+  await type(app2, '\x04')
+  app2.render()
+  const zone = app2.overlayZones.at(-1)
+  await type(app2, `\x1b[<0;${zone.x + 3};${zone.y + 1}M`)
+  assert.equal(app2.store.overlay?.type, 'connect', 'the click also redirects')
+  app2.destroy()
 })
 
 // ---------------------------------------------------------------------------

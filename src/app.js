@@ -853,6 +853,8 @@ export class App {
           this.wsActionRun((ov.items || [])[ov.index])
           return
         } else if (ov.type === 'models') {
+          const item = (ov.items || [])[ov.index]
+          if (item && item.nuevo) return this.openConnect()
           this.previewModelAt(ov.index)
           this.store.closeOverlay()
         } else if (ov.type === 'chats') {
@@ -1400,22 +1402,27 @@ export class App {
       scrollTop: 0,
       // the label is the id the API uses; the row says WHO serves it (the local
       // engine says what it is: its name already carries the "provider")
-      items: list.map((m) => ({
-        label: m.id,
-        desc:
-          m.provider === 'decail'
-            ? m.desc
-            : (providerById(m.provider)?.name || m.provider) + (m.desc ? ` · ${m.desc}` : ''),
-        provider: m.provider,
-        id: m.id,
-      })),
+      items: [
+        ...list.map((m) => ({
+          label: m.id,
+          desc:
+            m.provider === 'decail'
+              ? m.desc
+              : (providerById(m.provider)?.name || m.provider) + (m.desc ? ` · ${m.desc}` : ''),
+          provider: m.provider,
+          id: m.id,
+        })),
+        // at the very bottom: the way to a real model that is not there yet
+        { label: '+ connect', desc: 'connect a real provider (API key)', nuevo: true },
+      ],
     })
   }
 
   /** Applies a model (preview or choice): the item, or its id by name */
   previewModel(model) {
     const m = typeof model === 'string' ? this.modelFind(model) : model
-    if (!m) return
+    // a row that is not a model ("+ connect") paints nothing
+    if (!m || !m.provider || !m.id) return
     this.store.provider = m.provider
     this.store.model = m.id
     this.setStatus(`model ${m.provider}/${m.id}`, 'info')
@@ -1912,6 +1919,9 @@ export class App {
         }
         if (ov.type === 'models') {
           const item = items[ov.index]
+          // "+ connect" goes to the provider menu: that is where a model that
+          // is not in the list yet comes from
+          if (item && item.nuevo) return this.openConnect()
           if (item) this.previewModel(item)
           this.store.closeOverlay()
           return
