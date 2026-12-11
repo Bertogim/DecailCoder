@@ -57,6 +57,18 @@ export async function runCommand(app, name, arg) {
         chat.system('usage: /workspace <name> — type the workspace name')
         break
       }
+      // an existing name (or a unique prefix, so "/workspace be" completes to
+      // "bertocola" when it exists) SWITCHES to it: only a new one is created
+      const existing = store.findWorkspace(arg)
+      if (existing) {
+        store.activeWorkspace = existing.id
+        if (store.activeChats.length) store.activate(0)
+        else app.newChat()
+        store.emit('workspace')
+        chat.system(`workspace ${existing.name} · ${store.activeChats.length} chat(s)`, 'info')
+        app.setStatus(`workspace ${existing.name}`, 'ok')
+        break
+      }
       const ws = store.ensureWorkspace(arg)
       if (!store.activeChats.length) {
         const fresh = app.newChat()
@@ -116,7 +128,7 @@ export async function runCommand(app, name, arg) {
 export function helpItems() {
   return [
     { label: 'Enter', desc: 'send the message (or complete the command you are typing)', shortcut: 'enter' },
-    { label: 'CTRL+Enter', desc: 'queued message: it is sent when the AI ends', shortcut: 'ctrl+enter' },
+    { label: 'CTRL+Enter', desc: 'queued message: it is sent when the AI ends (one by one)', shortcut: 'ctrl+enter' },
     { label: 'SHIFT+Enter', desc: 'newline (the box grows and breaks between words)', shortcut: 'shift+enter' },
     { label: 'CTRL+T', desc: 'new chat in another tab', shortcut: 'ctrl+t' },
     { label: 'CTRL+G', desc: 'theme picker', shortcut: 'ctrl+g' },
@@ -125,8 +137,11 @@ export function helpItems() {
     { label: 'CTRL+S', desc: 'session picker: open or close any chat', shortcut: 'ctrl+s' },
     { label: 'CTRL+D', desc: 'AI model picker', shortcut: 'ctrl+d' },
     { label: 'CTRL+C', desc: 'exit the application', shortcut: 'ctrl+c' },
-    { label: '1 … 9', desc: 'go to tab n', shortcut: 'numbers' },
+    { label: 'ALT+1 … 9', desc: 'go to tab n (the digits alone write in the box)', shortcut: 'alt+numbers' },
     { label: '< >', desc: 'scroll the tab bar when they do not fit', shortcut: 'buttons' },
+    { label: 'middle click', desc: 'on a tab: close it (never the last one)', shortcut: 'mouse' },
+    { label: 'r · c · x', desc: 'in the workspace picker: rename · color · close', shortcut: 'keys' },
+    { label: 'right click', desc: 'on a workspace of the picker: rename · color · close menu', shortcut: 'mouse' },
     { label: 'CTRL+Left / Right', desc: 'previous / next tab', shortcut: 'ctrl+arrows' },
     { label: 'CTRL+SHIFT+Arrows', desc: 'switch workspace', shortcut: 'ctrl+shift+arrows' },
     { label: 'CTRL+N', desc: 'new chat', shortcut: 'ctrl+n' },

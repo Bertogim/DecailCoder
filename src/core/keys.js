@@ -239,6 +239,15 @@ function interpretCSI(prefix, params, final) {
   // Keys like \x1b[1;5C (mod + arrow) or \x1b[5~ (page)
   let name = null
   if (final === '~') {
+    // xterm modifyOtherKeys (the app asks for it with ESC[>4;2m): special keys
+    // arrive as CSI 27 ; modifier ; code ~ ("\x1b[27;5;13~" = ctrl+enter). Without
+    // this the modifier is lost and ctrl+enter looks like a plain enter.
+    if (main === 27 && partes.length >= 3) {
+      const code = parseInt(partes[2].split(':')[0], 10)
+      const name27 = CP_KEY_NAMES[code] || (code >= 33 ? String.fromCodePoint(code) : null)
+      if (name27) return { type: 'key', name: name27, ...mod, raw: params + final }
+      return { type: 'unknown', raw: params + final }
+    }
     const tildeKeys = {
       1: 'home', 2: 'insert', 3: 'delete', 4: 'end', 5: 'pageup', 6: 'pagedown',
       7: 'home', 8: 'end', 11: 'f1', 12: 'f2', 13: 'f3', 14: 'f4', 15: 'f5',

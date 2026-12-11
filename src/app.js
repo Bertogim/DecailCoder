@@ -10,7 +10,7 @@ import { renderMessages, renderPendingWindows, queuedWindowHeight, moveSelection
 import { renderInput, renderPopup, movePopup } from './ui/inputbox.js'
 import { renderStatus, renderFooter } from './ui/status.js'
 import { renderOverlay, moveOverlay } from './ui/overlays.js'
-import { Store } from './state/store.js'
+import { Store, WORKSPACE_COLORS } from './state/store.js'
 import { TextBuffer } from './ui/editor.js'
 import { matchCommands, commands, runCommand, helpItems } from './commands.js'
 import { models, modelLabel } from './models.js'
@@ -346,11 +346,21 @@ export class App {
   closeChat() {
     const chat = this.store.active
     if (!chat) return
-    const closed = this.store.closeChat(chat.id)
+    this.closeChatById(chat.id)
+  }
+
+  /**
+   * Closes a specific tab (middle click on it in the tab bar). Its pending
+   * messages go out with it: nobody is left waiting on a closed chat.
+   */
+  closeChatById(chatId) {
+    const closed = this.store.closeChat(chatId)
     if (!closed) {
       this.showToast('cannot close the last chat', 'warn')
       return
     }
+    this.pending = this.pending.filter((p) => p.chatId !== chatId)
+    this.ready = this.ready.filter((p) => p.chatId !== chatId)
     this.showToast(`chat closed: ${truncate(closed.title, 24)}`, 'ok')
   }
 
@@ -416,12 +426,10 @@ export class App {
     if (this.popup && this.popup.items.length && name === 'enter') {
       this.applyPopup()
       const text = this.buffer.value.trim()
-      // if completing leaves a full command (no parameters to fill in) it runs
-      // directly; when it carries a <placeholder> you get to type it
-      const ready = commands.some(
-        (c) => c.label.slice(1) === text.slice(1) && !c.label.includes('<'),
-      )
-      if (ready) this.submit()
+      // if completing leaves a full command it runs right away ("/workspace be"
+      // completes to an existing workspace and switches to it); when it still
+      // carries an empty <placeholder> you get to type it
+      if (this.commandFor(text)) this.submit()
       return
     }
     if (this.popup && this.popup.items.length) {
@@ -526,9 +534,12 @@ export class App {
         return this.scrollChat(-5)
     }
 
-    // --- numbers: jump to a tab (only with the box empty) ----------------------
-    if (ev.text && /^[1-9]$/.test(ev.text) && this.buffer.blank) {
-      return this.store.activate(Number(ev.text) - 1)
+    // --- ALT+1…9: jump to a tab ------------------------------------------------
+    // the ALONE digits always type into the box: the chat keeps the focus, so
+    // it does not matter what you press first. With alt the parser puts the
+    // character in `name` (ESC+1 or CSI-u), not in `text`.
+    if (ev.alt && /^[1-9]$/.test(ev.name || '')) {
+      return this.store.activate(Number(ev.name) - 1)
     }
 
     if (ev.text === 'o' && this.buffer.blank) return this.expandSelection()
@@ -757,7 +768,17 @@ export class App {
 
     // --- dialog open: its rows are clickable too ------------------------------
     if (this.store.overlay) {
+      const ov = this.store.overlay
       const zone = this.overlayZones.find((z) => ev.y === z.y && ev.x >= z.x && ev.x < z.x + z.w)
+      // right click over a workspace: menu with rename · color · close
+      if (ev.button === 'right' && ov.type === 'workspaces') {
+        if (zone) {
+          ov.index = zone.index
+          const menu = this.wsActionsOverlay((ov.items || [])[zone.index])
+          if (menu) this.store.openOverlay(menu)
+        }
+        return
+      }
       if (zone) {
         const ov = this.store.overlay
         ov.index = zone.index
@@ -765,6 +786,12 @@ export class App {
           this.previewThemeAt(ov.index)
           this.store.closeOverlay()
           this.setStatus(`theme ${this.store.theme.name}`, 'ok')
+        } else if (ov.type === 'ws-colors') {
+          this.wsApplyColor(ov.wsId, (ov.items || [])[ov.index].color)
+          return
+        } else if (ov.type === 'ws-actions') {
+          this.wsActionRun((ov.items || [])[ov.index])
+          return
         } else if (ov.type === 'models') {
           this.previewModelAt(ov.index)
           this.store.closeOverlay()
@@ -825,6 +852,8 @@ export class App {
           if (z.chatId === '__prev__') return this.store.scrollTabs(-1)
           if (z.chatId === '__next__') return this.store.scrollTabs(1)
           if (z.chatId === '__new__') return this.newChat()
+          // middle click on a tab closes it (it never closes the last one)
+          if (ev.button === 'middle') return this.closeChatById(z.chatId)
           this.store.activate(this.store.chats.findIndex((c) => c.id === z.chatId))
           return
         }
@@ -1002,6 +1031,30 @@ export class App {
   // ------------------------------------------------------------------ popup
 
   updatePopup() {
+    // /workspace <partial>: complete with the workspaces that already exist
+    // ("/workspace be" suggests "bertocola" when there is one)
+    const wsMatch = /^\/workspace\s+(\S*)$/.exec(this.buffer.lines[this.buffer.cy] || '')
+    if (wsMatch) {
+      const q = wsMatch[1].toLowerCase()
+      const items = this.store.workspaces
+        .filter((w) => w.name.includes(q))
+        .map((w) => {
+          const n = this.store.chatsFor(w.id).length
+          return { label: w.name, desc: `${n} chat${n === 1 ? '' : 's'}` }
+        })
+      this.popup = items.length
+        ? {
+            kind: 'ws-names',
+            title: 'workspaces',
+            items,
+            index: 0,
+            scrollTop: 0,
+            start: (this.buffer.lines[this.buffer.cy] || '').length - wsMatch[1].length,
+            token: wsMatch[1],
+          }
+        : null
+      return
+    }
     const token = this.currentToken()
     if (token.startsWith('/')) {
       const items = matchCommands(token)
@@ -1099,6 +1152,120 @@ export class App {
     this.store.activeWorkspace = chat.workspaceId
     this.store.activateChat(chat.id)
     this.store.emit('sessions')
+  }
+
+  // ------------------------------------------------------------------ workspaces (edit)
+
+  /** Dialog to rename a workspace: an inline name editor */
+  openWsRename(item) {
+    const ws = this.store.workspaces.find((w) => w.id === item?.wsId)
+    if (!ws) return
+    const input = new TextBuffer(ws.name)
+    input.end()
+    this.store.openOverlay({ type: 'ws-rename', wsId: ws.id, input, index: 0, items: [] })
+    this.setStatus(`renaming ${ws.name}`, 'info')
+  }
+
+  /** Keys of the rename dialog: they all write the name (⏎ saves, esc cancels) */
+  onRenameKey(ev) {
+    const ov = this.store.overlay
+    const input = ov.input
+    if (ev.name === 'escape') {
+      this.store.closeOverlay()
+      return
+    }
+    if (ev.name === 'enter') {
+      const ws = this.store.renameWorkspace(ov.wsId, input.value)
+      if (ws) {
+        this.showToast(`workspace renamed: ${ws.name}`, 'ok')
+        this.store.closeOverlay()
+      } else {
+        this.showToast('that name is empty or already exists', 'warn')
+      }
+      return
+    }
+    if (ev.name === 'backspace') input.backspace()
+    else if (ev.name === 'delete') input.del()
+    else if (ev.name === 'left') input.moveLeft()
+    else if (ev.name === 'right') input.moveRight()
+    else if (ev.name === 'home') input.home()
+    else if (ev.name === 'end') input.end()
+    else if (ev.text) input.insert(ev.text.replace(/[\r\n]/g, ''))
+    this.scheduleRender()
+  }
+
+  /** Color picker of a workspace (the same palette used to assign them) */
+  openWsColors(item) {
+    const ws = this.store.workspaces.find((w) => w.id === item?.wsId)
+    if (!ws) return
+    this.store.openOverlay({
+      type: 'ws-colors',
+      wsId: ws.id,
+      minWidth: 34,
+      index: Math.max(0, WORKSPACE_COLORS.indexOf(ws.color)),
+      scrollTop: 0,
+      items: WORKSPACE_COLORS.map((c) => ({ label: c, color: c, desc: c === ws.color ? 'current' : '' })),
+    })
+  }
+
+  /** Applies the chosen color and comes back to the workspace picker (on the same one) */
+  wsApplyColor(wsId, color) {
+    const ws = this.store.setWorkspaceColor(wsId, color)
+    if (!ws) return
+    this.showToast(`color of ${ws.name}`, 'ok')
+    const picker = this.workspaceOverlay()
+    const i = (picker.items || []).findIndex((it) => it.wsId === wsId)
+    picker.index = i < 0 ? 0 : i
+    this.store.openOverlay(picker)
+  }
+
+  /** Right-click menu (and the "x" key) over the workspace picker */
+  wsActionsOverlay(item) {
+    const ws = this.store.workspaces.find((w) => w.id === item?.wsId)
+    if (!ws) return null
+    return {
+      type: 'ws-actions',
+      wsId: ws.id,
+      minWidth: 44,
+      index: 0,
+      scrollTop: 0,
+      items: [
+        { label: 'rename', desc: 'change the workspace name' },
+        { label: 'color', desc: 'pick another color' },
+        {
+          label: 'close',
+          desc: this.store.chatsFor(ws.id).length
+            ? 'it still has chats: close them first'
+            : 'delete this workspace',
+        },
+      ],
+    }
+  }
+
+  /** Runs an option of the workspace menu */
+  wsActionRun(item) {
+    const ov = this.store.overlay
+    if (!item || !ov) return
+    if (item.label === 'rename') return this.openWsRename({ wsId: ov.wsId })
+    if (item.label === 'color') return this.openWsColors({ wsId: ov.wsId })
+    if (item.label === 'close') return this.wsClose({ wsId: ov.wsId })
+  }
+
+  /** Deletes a workspace (only when it has no chats and it is not the last) */
+  wsClose(item) {
+    const ws = this.store.workspaces.find((w) => w.id === item?.wsId)
+    if (!ws) return
+    const borrado = this.store.deleteWorkspace(ws.id)
+    this.store.closeOverlay()
+    if (!borrado) {
+      const n = this.store.chatsFor(ws.id).length
+      this.showToast(
+        n ? `cannot close ${ws.name}: it has ${n} chat${n === 1 ? '' : 's'}` : 'cannot close the last workspace',
+        'warn',
+      )
+      return
+    }
+    this.showToast(`workspace closed: ${ws.name}`, 'ok')
   }
 
   /** Closes the selected chat and keeps the list open */
@@ -1251,10 +1418,18 @@ export class App {
     const items = ov.items || []
     // ⇧⏎ / ⌥⏎ / ^⏎ do nothing in a dialog (they must not close it)
     if (ev.name === 'enter' && (ev.alt || ev.shift || ev.ctrl)) return
+    // renaming a workspace: everything you type goes into its name
+    if (ov.type === 'ws-rename') return this.onRenameKey(ev)
     // in the sessions picker, "x" closes the selected chat
     if (ov.type === 'sessions' && (ev.name === 'x' || ev.text === 'x')) {
       this.sessionClose(items[ov.index])
       return
+    }
+    // in the workspace picker: r rename · c color · x close the selected one
+    if (ov.type === 'workspaces') {
+      if (ev.name === 'r' || ev.text === 'r') return this.openWsRename(items[ov.index])
+      if (ev.name === 'c' || ev.text === 'c') return this.openWsColors(items[ov.index])
+      if (ev.name === 'x' || ev.text === 'x') return this.wsClose(items[ov.index])
     }
     switch (ev.name) {
       case 'escape':
@@ -1285,6 +1460,15 @@ export class App {
       case 'enter':
         if (ov.type === 'cd') {
           this.cdEnter(ov.index)
+          return
+        }
+        if (ov.type === 'ws-colors') {
+          const item = items[ov.index]
+          if (item) this.wsApplyColor(ov.wsId, item.color)
+          return
+        }
+        if (ov.type === 'ws-actions') {
+          this.wsActionRun(items[ov.index])
           return
         }
         if (ov.type === 'models') {
@@ -1389,6 +1573,26 @@ export class App {
       this.sendNow(text, chat, false)
     }
     this.scheduleRender()
+  }
+
+  /**
+   * The command a text runs: the exact one, or the most specific one when it
+   * carries arguments ("/workspace api-gateway" is "workspace <name>").
+   * Returns null when there is none.
+   */
+  commandFor(text) {
+    const body = text.trim().slice(1)
+    if (!body) return null
+    const [cmd, ...rest] = body.split(/\s+/)
+    const byPrefix = commands
+      .filter((c) => c.label.slice(1).split(' ')[0] === cmd)
+      .sort((a, b) => b.label.length - a.label.length)
+    const match = commands.find((c) => c.label.slice(1) === body) || byPrefix[0] || null
+    if (!match) return null
+    // completing the label of a command with a <placeholder> is not enough:
+    // the argument is still the literal placeholder ("/workspace <name>")
+    if (match.label.includes('<') && /<[^>\s]+>/.test(body)) return null
+    return match
   }
 
   async submit() {

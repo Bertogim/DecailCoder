@@ -11,7 +11,7 @@ several chats in tabs.
 node bin/deca.js                 # start
 node bin/deca.js --theme=nord    # start with another theme
 node bin/deca.js --256           # for terminals without truecolor
-node scripts/test.js             # 95 interaction tests
+node scripts/test.js             # 113 interaction tests
 node scripts/render-test.js --overlay=themes   # see one frame without a TTY
 ```
 
@@ -20,13 +20,13 @@ node scripts/render-test.js --overlay=themes   # see one frame without a TTY
 ## What it looks like
 
 ```
- ▤ decail │  1. welcome  2. review tabbar  3. fix cursor +
+ ▤ decail │  welcome  review tabbar  fix cursor +                              3 chats
  ───────────────────────────────────────────────────────────────────────────────────────────────────────
    ▸   decail 0.1.0 — type /help to see the shortcuts
    ● decail-1 ▸ build   21:02
    Welcome to decail.
    Layout:
-   • your chat tabs up top (^t opens another, 1…9 jump)
+   • your chat tabs up top (^t opens another, ALT+1…9 jump)
    • the multi-line input box at the bottom (⇧⏎ newlines)
    • ^g switches theme on the fly
    Type something to try it out.
@@ -74,8 +74,10 @@ opens the picker and the mode one toggles `build`/`plan`.
 | `CTRL+S` | session picker (every chat) |
 | `CTRL+D` | AI model picker |
 | `↑` `↓` | prompt history (or move the cursor through wrapped rows) |
-| `1…9` | go to tab n (with the box empty) |
+| `1…9` | they only write in the box: the digits always go to the chat |
+| `ALT+1…9` | go to tab n (it does not matter what you are typing) |
 | `<` `>` | scroll the tab bar when they do not fit (or the wheel over it) |
+| middle click | on a tab: it closes it (never the last one) |
 | `CTRL+←` `CTRL+→` | previous / next tab (of the visible workspace) |
 | `CTRL+SHIFT+← →` | switch workspace |
 | `CTRL+L` | empty the chat |
@@ -88,6 +90,7 @@ opens the picker and the mode one toggles `build`/`plan`.
 | move the mouse | over a button (chips, `<` `>` `+`, `⧉` `✓` `✗`, tabs): it is marked as selected |
 | hold | any button down: it glows while held (release = click) |
 | click | on the top tab |
+| right click | on a workspace of the `/workspace` picker: rename · color · close menu |
 | click | on the `provider/model` chip: model picker |
 | click | on the mode chip: toggles `build` / `plan` |
 | click | on an own message: **revert · fork · copy** menu |
@@ -103,16 +106,26 @@ Lists the workspaces with their color, how many chats they have and which one
 is the current one:
 
 ```
- ╭ workspaces ─────────────────────────────── 3 ╮
- │  ❯ ■ decail              3 chats · current   │
- │    ■ api-gateway         1 chat              │
- │    + new workspace       it will be named ws-3│
- │   ↑↓ move   ⏎ switch   esc close             │
- ╰──────────────────────────────────────────────╯
+ ╭ workspaces ─────────────────────────────────── 3 ╮
+ │  ❯ ■ decail              3 chats · current      │
+ │    ■ api-gateway         1 chat                 │
+ │    + new workspace       it will be named ws-3  │
+ │   ↑↓ move   ⏎ switch   r rename   c color   x close   esc exit │
+ ╰─────────────────────────────────────────────────╯
 ```
 
 - `⏎` switches to that workspace; the last element creates a new one (`ws-N`)
-- `/workspace api-gateway` still works directly, without opening the picker
+- **`r`** renames the selected one (an inline editor opens: type the name,
+  `⏎` saves, `esc` cancels; the name is slugged like the rest and must be unique)
+- **`c`** picks another color (the palette of workspaces); you come back to the
+  picker on the same one
+- **`x`** closes it: only when it has no chats and it is not the last one
+- **right click** over a row opens the same three options as a menu (no need
+  for the keyboard)
+- `/workspace api-gateway` still works directly, without opening the picker,
+  and `/workspace ap` **autocompletes** with the popup: a unique prefix of an
+  existing workspace switches to it instead of creating a new one
+  (`/workspace be` completes to `bertocola` when it exists)
 
 ### Session picker (`/sessions` or `CTRL+S`)
 
@@ -285,11 +298,18 @@ them is the tint change. To adjust the intensity edit
 `workspace.activeDim / evenDim / oddDim` in `themes/*.js`
 (`0` = pure color, `1` = background color).
 
-When they do not all fit, the bar enters compact mode: it shows a window around
-the active tab with **`<`** and **`>`** buttons on the sides (or the mouse wheel
-over the bar) to scroll it, and the counter switches to `shown/total`. Moving
-the mouse over a tab lightens it a bit more, so you see which one you are
-pointing at; holding it down makes it glow, as with every other button
+When they do not all fit, the bar **shrinks them like a browser, little by
+little**: each tab starts at the width of its name (never past `MAX_TAB`) and
+gives up proportionally, so the long names lose more than the short ones (the
+widths stay varied and the short names keep whole) down to a minimum of 6
+columns. There are no jumps and no padding: a tab is never wider than its name
+needs. Only when not even that fits the bar enters compact mode: the tabs show
+their number and the bar becomes a window that scrolls with **`<`** and **`>`**
+(or the mouse wheel over the bar). The window starts EXACTLY where you leave it:
+it never snaps back to the active tab — when the active one is out of view the
+counter says which one it is (`6/23 chats · #11`). Moving the mouse over a tab
+lightens it a bit more, so you see which one you are pointing at; holding it
+down makes it glow, as with every other button
 (chips, `<` `>` `+`, `⧉` `✓` `✗`).
 
 ---

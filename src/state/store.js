@@ -32,6 +32,9 @@ export class Store {
     this.activeWorkspace = null
     // first tab shown in the bar when they do not all fit (< > buttons)
     this.tabOffset = 0
+    // true while the window follows the visible tab: the scroll of the user
+    // (< > or the wheel) turns it off and the window stays where it is left
+    this.tabAuto = true
   }
 
   on(fn) {
@@ -65,6 +68,61 @@ export class Store {
 
   get workspace() {
     return this.workspaces.find((w) => w.id === this.activeWorkspace) || null
+  }
+
+  /** Slug used for every workspace name (like ensureWorkspace) */
+  static slug(name) {
+    return String(name).trim().replace(/\s+/g, '-').toLowerCase()
+  }
+
+  /** Existing workspace with this name (or a unique prefix of it), or null */
+  findWorkspace(query) {
+    const q = Store.slug(query)
+    if (!q) return null
+    const exact = this.workspaces.find((w) => w.name === q)
+    if (exact) return exact
+    const matches = this.workspaces.filter((w) => w.name.startsWith(q))
+    return matches.length === 1 ? matches[0] : null
+  }
+
+  /** Renames a workspace (the name is slugged and must stay unique) */
+  renameWorkspace(id, name) {
+    const ws = this.workspaces.find((w) => w.id === id)
+    if (!ws) return null
+    const clean = Store.slug(name)
+    if (!clean) return null
+    if (this.workspaces.some((w) => w.id !== id && w.name === clean)) return null
+    ws.name = clean
+    this.emit('workspace')
+    return ws
+  }
+
+  /** Changes the color of a workspace */
+  setWorkspaceColor(id, color) {
+    const ws = this.workspaces.find((w) => w.id === id)
+    if (!ws) return null
+    ws.color = color
+    this.emit('workspace')
+    return ws
+  }
+
+  /**
+   * Deletes a workspace. Only when it has no chats and it is not the last
+   * one (the app always keeps at least one workspace).
+   */
+  deleteWorkspace(id) {
+    if (this.workspaces.length <= 1) return null
+    const ws = this.workspaces.find((w) => w.id === id)
+    if (!ws) return null
+    if (this.chatsFor(id).length) return null
+    this.workspaces = this.workspaces.filter((w) => w.id !== id)
+    if (this.activeWorkspace === id) {
+      this.activeWorkspace = this.workspaces[0].id
+      const first = this.activeChats[0]
+      if (first) this.activeId = first.id
+    }
+    this.emit('workspace')
+    return ws
   }
 
   /** Chats shown in the tab bar (the ones of the active workspace) */
@@ -179,12 +237,14 @@ export class Store {
   followActive() {
     const i = this.activeChats.findIndex((c) => c.id === this.activeId)
     this.tabOffset = Math.max(0, i - 1)
+    this.tabAuto = true
   }
 
-  /** Moves the tab window with the < > buttons */
+  /** Moves the tab window with the < > buttons (from here the user rules) */
   scrollTabs(delta) {
     const n = this.activeChats.length
     this.tabOffset = n < 2 ? 0 : Math.max(0, Math.min(n - 1, this.tabOffset + delta))
+    this.tabAuto = false
     this.emit('tabs')
   }
 

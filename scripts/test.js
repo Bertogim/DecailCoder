@@ -9,6 +9,7 @@ import { parseKeys } from '../src/core/keys.js'
 import { strWidth, truncate, wrapWords } from '../src/core/text.js'
 import { TextBuffer } from '../src/ui/editor.js'
 import { computeLayout } from '../src/ui/layout.js'
+import { WORKSPACE_COLORS } from '../src/state/store.js'
 import { themeNames } from '../themes/index.js'
 import { helpItems } from '../src/commands.js'
 
@@ -162,6 +163,18 @@ ok('SGR mouse gives 0-based coordinates', () => {
 ok('arrows with ctrl', () => {
   assert.equal(parseKeys('\x1b[1;5C').events[0].ctrl, true)
 })
+ok('xterm modifyOtherKeys: ctrl/shift/alt+enter keep the modifier', () => {
+  // the app asks for it with ESC[>4;2m: special keys arrive as CSI 27;mod;code~
+  const ctrl = parseKeys('\x1b[27;5;13~').events[0]
+  assert.equal(ctrl.name, 'enter')
+  assert.equal(ctrl.ctrl, true, 'ctrl+enter must arrive as enter+ctrl')
+  const shift = parseKeys('\x1b[27;2;13~').events[0]
+  assert.equal(shift.name, 'enter')
+  assert.equal(shift.shift, true)
+  const alt = parseKeys('\x1b[27;3;13~').events[0]
+  assert.equal(alt.name, 'enter')
+  assert.equal(alt.alt, true)
+})
 
 console.log('\napp: startup and render')
 await okAsync('it starts and paints every area', async () => {
@@ -307,19 +320,31 @@ await okAsync('the tab title is deduced from the message', async () => {
   app.destroy()
 })
 
-await okAsync('ctrl+t opens a tab, ctrl+g themes and 1..9 switch', async () => {
+await okAsync('ctrl+t opens a tab, ctrl+g themes and ALT+1..9 switch', async () => {
   const app = makeApp()
   await app.start()
   const n = app.store.chats.length
   await type(app, '\x14') // ctrl+t -> new chat
   assert.equal(app.store.chats.length, n + 1)
   assert.equal(app.store.active.title, 'new chat')
-  await type(app, '2') // tab 2
+  await type(app, '\x1b2') // alt+2 -> tab 2
   assert.equal(app.store.active.title, 'review tabbar')
   await type(app, '\x07') // ctrl+g -> themes
   assert.equal(app.store.overlay?.type, 'themes')
   await type(app, '\x1b') // esc
   assert.equal(app.store.overlay, null)
+  app.destroy()
+})
+
+await okAsync('the digits type in the box and do not switch tabs anymore', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '2')
+  assert.equal(app.buffer.value, '2', 'the digit goes into the box')
+  assert.equal(app.store.activeChats[0].id, app.store.activeId, 'the tab does not move')
+  await type(app, '3')
+  await type(app, '\x1b2') // alt+2: with text written it still switches
+  assert.equal(app.store.active.title, 'review tabbar', 'ALT+n works even with text in the box')
   app.destroy()
 })
 
@@ -363,7 +388,7 @@ await okAsync('history with the up arrow', async () => {
 await okAsync('scroll and follow', async () => {
   const app = makeApp(100, 20)
   await app.start()
-  await type(app, '2') // chat with a long history
+  await type(app, '\x1b2') // chat with a long history
   const before = app.store.active.messages.length
   assert.ok(before >= 3)
   await type(app, '\x1b[5~') // page up
@@ -405,6 +430,27 @@ await okAsync('mouse: click on a tab and wheel', async () => {
   app.destroy()
 })
 
+await okAsync('middle click on a tab closes it (and never the last one)', async () => {
+  const app = makeApp()
+  await app.start()
+  const before = app.store.chats.length
+  const zone = app.tabZones.find((z) => !z.chatId.startsWith('__') && z.chatId !== app.store.activeId)
+  assert.ok(zone, 'there must be a tab that is not the active one')
+  const title = app.store.chats.find((c) => c.id === zone.chatId).title
+  await type(app, `\x1b[<1;${zone.x + 1};1M`) // 1 = middle button
+  assert.equal(app.store.chats.length, before - 1, 'the tab closes')
+  assert.ok(!app.store.chats.some((c) => c.id === zone.chatId), 'it is gone')
+  assert.ok(app.toast && app.toast.text.includes(title), `notice: ${app.toast?.text}`)
+  // the last chat of the app cannot be closed with the middle button either
+  while (app.store.chats.length > 1) app.closeChatById(app.store.activeId)
+  app.render()
+  const last = app.tabZones.find((z) => !z.chatId.startsWith('__'))
+  await type(app, `\x1b[<1;${last.x + 1};1M`)
+  assert.equal(app.store.chats.length, 1, 'the last one resists')
+  assert.ok(app.toast && /cannot close the last chat/.test(app.toast.text), `notice: ${app.toast?.text}`)
+  app.destroy()
+})
+
 await okAsync('the /clear slash command', async () => {
   const app = makeApp()
   await app.start()
@@ -427,7 +473,7 @@ await okAsync('tab switches build/plan', async () => {
 await okAsync('message selection and expanding a tool', async () => {
   const app = makeApp()
   await app.start()
-  await type(app, '2') // chat con tool
+  await type(app, '\x1b2') // chat con tool
   // walk with ctrl+up (towards older messages) until a tool shows up
   let tool = null
   for (let i = 0; i < 6 && !tool; i++) {
@@ -456,6 +502,133 @@ await okAsync('workspaces: /workspace creates or switches', async () => {
   await type(app, '/workspace api-gateway\r')
   assert.equal(app.store.workspace.name, 'api-gateway')
   assert.equal(app.store.active.title, 'endpoint /v2/users')
+  app.destroy()
+})
+
+await okAsync('/workspace autocompletes the names that already exist', async () => {
+  const app = makeApp()
+  await app.start()
+  app.store.ensureWorkspace('bertocola')
+  // a partial shows the matching workspaces of the popup
+  await type(app, '/workspace be')
+  assert.equal(app.popup?.kind, 'ws-names', 'the popup suggests workspaces')
+  assert.deepEqual(app.popup.items.map((i) => i.label), ['bertocola'])
+  // completing it + enter switches to it (it does NOT create "be")
+  await type(app, '\r') // completes the name
+  await type(app, '\r') // runs it
+  const before = app.store.workspaces.length
+  assert.equal(app.store.workspace.name, 'bertocola')
+  assert.ok(!app.store.workspaces.some((w) => w.name === 'be'), 'the partial does not create a workspace')
+  // a unique prefix is enough: no need for the whole name
+  await type(app, '/workspace bert') // (the enter of before left the box empty)
+  assert.deepEqual(app.popup.items.map((i) => i.label), ['bertocola'])
+  await type(app, '\r')
+  await type(app, '\r')
+  assert.equal(app.store.workspace.name, 'bertocola')
+  assert.equal(app.store.workspaces.length, before, 'no duplicates are created')
+  // a repeated name is not created either: it just switches
+  await type(app, '/workspace bertocola')
+  assert.equal(app.popup.items.length, 1)
+  await type(app, '\r')
+  await type(app, '\r')
+  assert.equal(app.store.workspaces.length, before)
+  app.destroy()
+})
+
+await okAsync('workspaces: rename · color · close from the picker', async () => {
+  const app = makeApp()
+  await app.start()
+  app.store.ensureWorkspace('bertocola') // without switching: it keeps 0 chats
+  // the picker opens ON bertocola (ensureWorkspace left it active); after the
+  // rename it opens on bertocolo
+  const openPicker = async (name) => {
+    await type(app, '/workspace')
+    await type(app, '\r')
+    assert.equal(app.store.overlay?.type, 'workspaces')
+    assert.equal(app.store.overlay.items[app.store.overlay.index].label, name)
+  }
+
+  // --- rename (the "r" key) -----------------------------------------------
+  await openPicker('bertocola')
+  await type(app, 'r')
+  assert.equal(app.store.overlay?.type, 'ws-rename', 'the name editor opens')
+  assert.equal(app.store.overlay.input.value, 'bertocola', 'with the current name')
+  await type(app, '\x7f') // backspace
+  await type(app, 'o')
+  await type(app, '\r')
+  assert.equal(app.store.overlay, null, 'on saving the editor closes')
+  const ws = app.store.workspaces.find((w) => w.name === 'bertocolo')
+  assert.ok(ws, `renamed to bertocolo: ${app.store.workspaces.map((w) => w.name).join(',')}`)
+  assert.ok(app.toast && /workspace renamed/.test(app.toast.text), `notice: ${app.toast?.text}`)
+
+  // --- color (the "c" key) -------------------------------------------------
+  await openPicker('bertocolo')
+  await type(app, 'c')
+  assert.equal(app.store.overlay?.type, 'ws-colors', 'the color picker opens')
+  assert.equal(app.store.overlay.items.length, WORKSPACE_COLORS.length, 'with the whole palette')
+  const before = app.store.workspaces.find((w) => w.name === 'bertocolo').color
+  await type(app, '\x1b[B') // another color
+  await type(app, '\r')
+  assert.equal(app.store.overlay?.type, 'workspaces', 'it comes back to the picker')
+  assert.equal(app.store.overlay.items[app.store.overlay.index].label, 'bertocolo', 'on the same one')
+  const after = app.store.workspaces.find((w) => w.name === 'bertocolo').color
+  assert.notEqual(before, after, 'the color changes')
+
+  // --- close (the "x" key): only without chats ------------------------------
+  await type(app, 'x')
+  assert.equal(app.store.overlay, null)
+  assert.ok(!app.store.workspaces.some((w) => w.name === 'bertocolo'), 'the empty workspace is deleted')
+  assert.ok(app.toast && /workspace closed/.test(app.toast.text), `notice: ${app.toast?.text}`)
+  // one with chats resists: decail still has its 3 chats (deleting bertocolo
+  // left decail as the visible workspace, so the picker opens on it)
+  await openPicker('decail')
+  await type(app, 'x')
+  assert.ok(app.store.workspaces.some((w) => w.name === 'decail'), 'with chats it is not deleted')
+  assert.ok(app.toast && /has 3 chats/.test(app.toast.text), `notice: ${app.toast?.text}`)
+  app.destroy()
+})
+
+await okAsync('right click over a workspace opens the rename · color · close menu', async () => {
+  const app = makeApp()
+  await app.start()
+  app.store.ensureWorkspace('bertocola')
+  await type(app, '/workspace\r')
+  assert.equal(app.store.overlay?.type, 'workspaces')
+  app.render()
+  const rows = app.overlayZones
+  assert.ok(rows.length >= 2, 'each workspace has a clickable row')
+  // right click over the row of bertocola: the menu opens
+  const item = (app.store.overlay.items || []).find((i) => i.wsId && app.store.workspaces.some((w) => w.id === i.wsId && w.name === 'bertocola'))
+  const row = rows[(app.store.overlay.items || []).indexOf(item)]
+  await type(app, `\x1b[<2;${row.x + 2};${row.y + 1}M`) // 2 = right button
+  assert.equal(app.store.overlay?.type, 'ws-actions', `menu: ${app.store.overlay?.type}`)
+  assert.deepEqual(
+    app.store.overlay.items.map((i) => i.label),
+    ['rename', 'color', 'close'],
+  )
+  // rename from the menu
+  await type(app, '\r')
+  assert.equal(app.store.overlay?.type, 'ws-rename')
+  await type(app, '\x1b') // esc cancels
+  assert.equal(app.store.overlay, null, 'esc leaves the editor without renaming')
+  assert.ok(app.store.workspaces.some((w) => w.name === 'bertocola'), 'the name is untouched')
+  app.destroy()
+})
+
+await okAsync('renaming rejects empty and repeated names', async () => {
+  const app = makeApp()
+  await app.start()
+  app.store.ensureWorkspace('bertocola')
+  await type(app, '/workspace bertocola\r')
+  app.store.openOverlay({ type: 'ws-rename', wsId: app.store.workspace.id, input: new TextBuffer(''), index: 0, items: [] })
+  await type(app, '\r') // empty
+  assert.ok(app.toast && /empty or already exists/.test(app.toast.text), `notice: ${app.toast?.text}`)
+  assert.equal(app.store.overlay?.type, 'ws-rename', 'the editor stays open')
+  // a repeated name
+  app.store.overlay.input.value = 'api-gateway'
+  await type(app, '\r')
+  assert.ok(app.toast && /empty or already exists/.test(app.toast.text), 'api-gateway already exists')
+  assert.equal(app.store.overlay?.type, 'ws-rename', 'the editor stays open')
   app.destroy()
 })
 
@@ -507,7 +680,7 @@ await okAsync('dragging to select copies and notifies success', async () => {
   const app = makeApp()
   await app.start()
   // arranca en un chat con historial
-  await type(app, '2')
+  await type(app, '\x1b2')
   const view = (app.render(), app.msgView)
   const y = view.y + 1
   // pulsa en col 5, arrastra hasta col 40, suelta
@@ -531,7 +704,7 @@ await okAsync('dragging to select copies and notifies success', async () => {
 await okAsync('when the clipboard fails it reports it (no fake success)', async () => {
   const app = makeApp()
   await app.start()
-  await type(app, '2')
+  await type(app, '\x1b2')
   const view = (app.render(), app.msgView)
   const y = view.y + 1
   app.copier = () => ({ ok: false, reason: 'sin xclip/xsel/wl-copy' })
@@ -546,7 +719,7 @@ await okAsync('when the clipboard fails it reports it (no fake success)', async 
 await okAsync('the copied text matches what is on screen', async () => {
   const app = makeApp()
   await app.start()
-  await type(app, '2')
+  await type(app, '\x1b2')
   let copied = null
   app.copier = (t) => ((copied = t), { ok: true, via: 'test' })
   const view = (app.render(), app.msgView)
@@ -574,7 +747,7 @@ function thumbRows(app) {
 await okAsync('the scroll bar is no longer inverted', async () => {
   const app = makeApp(100, 22)
   await app.start()
-  await type(app, '2')
+  await type(app, '\x1b2')
   app.render()
   const r = app.msgRender
   assert.ok(r.maxScroll > 0, 'el chat de prueba debe tener scroll')
@@ -604,7 +777,7 @@ await okAsync('the scroll bar is no longer inverted', async () => {
 await okAsync('the scroll bar responds to a click', async () => {
   const app = makeApp(100, 22)
   await app.start()
-  await type(app, '2')
+  await type(app, '\x1b2')
   app.render()
   const col = app.size.w - 1
   const midY = app.msgView.y + Math.floor(app.msgView.h / 2) + 1
@@ -617,7 +790,7 @@ await okAsync('the scroll bar responds to a click', async () => {
 await okAsync('dragging the bar moves the scroll', async () => {
   const app = makeApp(100, 22)
   await app.start()
-  await type(app, '2')
+  await type(app, '\x1b2')
   app.render()
   const col = app.size.w - 1
   await type(app, `\x1b[<0;${col + 1};${app.msgView.y + 2}M`) // press at the top
@@ -1230,6 +1403,43 @@ await okAsync('guides are never merged: only the queue window has the merge', as
   app.destroy()
 })
 
+await okAsync('several guides go out ALL AT ONCE with the tool result', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'there is a bug in the cursor\r') // script with a tool
+  assert.ok(await waitFor(() => app.store.active.busy, 2000), 'it should start')
+  await type(app, 'guide one\r')
+  await type(app, 'guide two\r')
+  await type(app, 'guide three\r')
+  assert.equal(app.pending.filter((p) => p.kind === 'hint').length, 3, 'three guides waiting')
+  assert.equal(app.pending.filter((p) => p.kind === 'queued').length, 0, 'none of them is queued')
+  // they all leave with the tool result, not one by one
+  assert.ok(await waitFor(() => app.pending.length === 0, 6000), 'they all go out with the tool result')
+  const users = app.store.active.messages.filter((m) => m.role === 'user').map((m) => m.parts[0].text)
+  for (const g of ['guide one', 'guide two', 'guide three']) {
+    assert.ok(users.includes(g), `"${g}" went out`)
+  }
+  assert.ok(app.toast && /3 hints sent/.test(app.toast.text), `notice: ${app.toast?.text}`)
+  app.destroy()
+})
+
+await okAsync('ctrl+enter QUEUES in both keyboard protocols (never a guide)', async () => {
+  for (const seq of ['\x1b[13;5u', '\x1b[27;5;13~']) {
+    const app = makeApp()
+    await app.start()
+    await type(app, 'explain the architecture to me\r')
+    assert.ok(await waitFor(() => app.store.active.busy, 2000), 'it should start')
+    await type(app, 'queued with ctrl')
+    await type(app, seq) // ctrl+enter
+    assert.equal(app.pending.length, 1, `one pending with ${JSON.stringify(seq)}`)
+    assert.equal(app.pending[0].kind, 'queued', `with ${JSON.stringify(seq)} it must be QUEUED, not a guide`)
+    // and a plain enter keeps being a guide
+    await type(app, 'a guide now\r')
+    assert.equal(app.pending.filter((p) => p.kind === 'hint').length, 1, 'plain enter = guide')
+    app.destroy()
+  }
+})
+
 await okAsync('notices stack at the top all at once', async () => {
   const app = makeApp()
   await app.start()
@@ -1522,10 +1732,41 @@ await okAsync('many chats: the bar goes compact and nothing falls off screen', a
     }
     // the counter does not overlap the tabs
     assert.ok(/\d+\/\d+ chats/.test(fila), `shown/total counter: ${JSON.stringify(fila.slice(-24))}`)
-    // the active one shows a number, not a lone ellipsis
-    assert.ok(fila.includes('11.'), `the active tab is legible: ${JSON.stringify(fila)}`)
+    // the active one is legible: its number always, its name when it fits
+    assert.ok(/\b11\b/.test(fila), `the active tab is legible: ${JSON.stringify(fila)}`)
+    assert.ok(
+      app.tabZones.some((z) => z.chatId === app.store.activeId),
+      'the active tab has its clickable zone',
+    )
     app.destroy()
   }
+})
+
+await okAsync('the tabs shrink like a browser before going compact', async () => {
+  // 55 cols: the three titles no longer fit whole, but they do shrink
+  const app = makeApp(55, 20)
+  await app.start()
+  app.render()
+  const fila = app.screen.toPlain()[0]
+  const tabs = app.tabZones.filter((z) => !z.chatId.startsWith('__'))
+  assert.equal(tabs.length, 3, 'the three tabs stay visible')
+  assert.ok(fila.includes('welco…') && fila.includes('review ta…'), `they shrink: ${JSON.stringify(fila)}`)
+  assert.ok(!/\s2\s/.test(fila), 'compact numbers are not needed yet')
+  // every tab shrinks proportionally (the longest keeps a couple more) and
+  // none of them falls off the bar nor below the minimum
+  const widths = tabs.map((z) => z.w)
+  for (const w of widths) assert.ok(w >= 8 && w <= 15, `proportional width: ${w}`)
+  assert.ok(Math.max(...widths) - Math.min(...widths) <= 4, `proportional: ${widths.join(',')}`)
+  for (const z of tabs) assert.ok(z.x + z.w <= 55, 'nothing falls off the screen')
+  // at 40 there is not even room for the minimum: the bar goes compact
+  const narrow = makeApp(40, 20)
+  await narrow.start()
+  narrow.render()
+  const fila2 = narrow.screen.toPlain()[0]
+  assert.ok(/\s2\s/.test(fila2), `at the limit it goes compact: ${JSON.stringify(fila2)}`)
+  assert.ok(!fila2.includes('welcome'), 'compact tabs only show the number')
+  app.destroy()
+  narrow.destroy()
 })
 
 await okAsync('the < > buttons scroll the tab window', async () => {
@@ -1711,7 +1952,7 @@ await okAsync('a click on an own message opens the revert · fork · copy menu',
   await app.start()
   let copied = null
   app.copier = (t) => ((copied = t), { ok: true, via: 'test' })
-  await type(app, '2') // chat con mensajes propios
+  await type(app, '\x1b2') // chat con mensajes propios
   await waitFor(() => app.store.active.messages.length >= 3, 3000)
   app.render()
   // the history at the top: that way the first box is fully visible
@@ -1747,7 +1988,7 @@ await okAsync('a click on an own message opens the revert · fork · copy menu',
 await okAsync('revert drops the message and everything after it', async () => {
   const app = makeApp()
   await app.start()
-  await type(app, '2')
+  await type(app, '\x1b2')
   await waitFor(() => app.store.active.messages.length >= 3, 3000)
   app.render()
   // the history at the top: that way the first box is fully visible
@@ -1770,7 +2011,7 @@ await okAsync('revert drops the message and everything after it', async () => {
 await okAsync('fork duplicates the conversation up to that point', async () => {
   const app = makeApp()
   await app.start()
-  await type(app, '2')
+  await type(app, '\x1b2')
   await waitFor(() => app.store.active.messages.length >= 3, 3000)
   app.render()
   // the history at the top: that way the first box is fully visible
@@ -1798,7 +2039,7 @@ await okAsync('copy from the menu copies the message and notifies with a frame',
   await app.start()
   let copied = null
   app.copier = (t) => ((copied = t), { ok: true, via: 'test' })
-  await type(app, '2')
+  await type(app, '\x1b2')
   await waitFor(() => app.store.active.messages.length >= 3, 3000)
   app.render()
   // the history at the top: that way the first box is fully visible
@@ -1827,7 +2068,7 @@ await okAsync('the rows of the message dialog are clickable', async () => {
   await app.start()
   let copied = null
   app.copier = (t) => ((copied = t), { ok: true, via: 'test' })
-  await type(app, '2')
+  await type(app, '\x1b2')
   await waitFor(() => app.store.active.messages.length >= 3, 3000)
   app.render()
   // the history at the top: that way the first box is fully visible

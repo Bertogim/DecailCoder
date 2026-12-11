@@ -14,6 +14,8 @@ import { BOX } from '../core/ansi.js'
  */
 export function renderOverlay(screen, t, overlay, width, height) {
   if (!overlay) return []
+  // renaming a workspace: a name editor, not a list
+  if (overlay.type === 'ws-rename') return renderRename(screen, t, overlay, width, height)
   const all = overlay.items || []
 
   const boxW = Math.min(width - 4, Math.max(44, overlay.minWidth || 46))
@@ -106,7 +108,7 @@ export function renderOverlay(screen, t, overlay, width, height) {
         : overlay.type === 'sessions'
           ? ' ↑↓ move   ⏎ open   x close   esc exit '
           : overlay.type === 'workspaces'
-            ? ' ↑↓ move   ⏎ switch   esc close '
+            ? ' ↑↓ move   ⏎ switch   r rename   c color   x close   esc exit '
             : overlay.type === 'msg-actions'
               ? ' ↑↓ move   ⏎ apply   esc cancel '
               : ' ↑↓ move   ⏎ select   esc close '
@@ -119,6 +121,48 @@ export function renderOverlay(screen, t, overlay, width, height) {
     zones.push({ index: top + r, x: bx + 1, y: by + 1 + r, w: boxW - 2 })
   }
   return zones
+}
+
+/**
+ * Dialog to rename a workspace: the current name in a line with a cursor
+ * block (⏎ saves, esc cancels). No clickable rows: everything is typing.
+ * @returns {[]} never any clickable zone
+ */
+function renderRename(screen, t, overlay, width, height) {
+  const p = t.palette
+  const boxW = Math.min(width - 4, Math.max(44, 48))
+  const boxH = 6
+  const bx = Math.max(0, Math.floor((width - boxW) / 2))
+  const by = Math.max(1, Math.floor((height - boxH) / 2))
+  const border = { fg: p.border, bg: p.bg }
+
+  // shadow and background
+  screen.fill(bx - 1, by - 1, boxW + 2, boxH + 2, { bg: t.base.bg })
+  screen.fill(bx, by, boxW, boxH, { bg: p.bg })
+
+  // title
+  const title = ' rename workspace '
+  screen.text(bx, by, BOX.rounded.tl + title + BOX.rounded.h.repeat(boxW - 2 - strWidth(title)) + BOX.rounded.tr, border, boxW)
+  for (let row = by + 1; row < by + boxH - 1; row++) {
+    screen.text(bx, row, BOX.rounded.v, border, 1)
+    screen.text(bx + boxW - 1, row, BOX.rounded.v, border, 1)
+  }
+  screen.text(bx, by + boxH - 1, BOX.rounded.bl + BOX.rounded.h.repeat(boxW - 2) + BOX.rounded.br, border, boxW)
+
+  // the name: label + text + a cursor block where you are typing
+  const input = overlay.input
+  const value = String(input?.value || '')
+  const label = ' name: '
+  const innerW = boxW - 4 - strWidth(label)
+  const view = truncate(value, innerW)
+  screen.text(bx + 2, by + 2, label, { fg: p.itemDim, bg: p.bg }, strWidth(label))
+  screen.text(bx + 2 + strWidth(label), by + 2, view, { fg: p.item, bg: p.bg }, innerW)
+  const cx = Math.min(innerW, input ? input.cx : 0)
+  screen.text(bx + 2 + strWidth(label) + cx, by + 2, ' ', { fg: p.selectedBg, bg: p.selected, bold: true }, 1)
+
+  // hint
+  screen.text(bx + 3, by + boxH - 2, ' ⏎ save   esc cancel ', { fg: p.shortcut, bg: p.bg }, boxW - 6)
+  return []
 }
 
 /** Computes the scroll so that `index` stays visible */

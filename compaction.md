@@ -1,7 +1,7 @@
 # compaction.md — pending work
 
-State: task 1 (the interrupted one) is **done**. Last commit `HEAD`,
-**103/103 interaction tests pass** (`node scripts/test.js`).
+State: task 1 AND the whole `things.md` backlog are **done**. Tree clean at
+`HEAD`, **113/113 interaction tests pass** (`node scripts/test.js`).
 
 The whole app (code, UI strings, README, tests) is in English. Keep it that way:
 new strings go in English too.
@@ -10,45 +10,49 @@ new strings go in English too.
 
 ## 1. DONE — "config buttons": holdable + perfectly clickable + hover-as-selected
 
-Scope chosen by the user: **every button of the app** — bottom chips
-(model / mode), the tab bar buttons (`<` `>` `+`), the pending window buttons
-(`⧉` `✓` `✗`) and the tabs. All of them have, on top of working clicks:
+Every button of the app (bottom chips, `<` `>` `+`, `⧉` `✓` `✗`, tabs) has:
+hover = marked as selected, hold = glow, reliable click. Colors come from the
+theme blocks `button.hoverBg/hoverFg` + `palette.selectedBg/selected`
+(`buttonMood()` in `src/core/ansi.js`), so dark and light themes both work.
 
-- **hover** = marked as if it were selected (so it feels responsive)
-- **hold** = glow while held (release = click on the chips)
+## 2. DONE — the `things.md` backlog
 
-How it is implemented (follow the same pattern for anything new):
-
-- `src/app.js`: `this.hoverBtn` / `this.heldBtn` / `this.clickChip` on top of
-  the existing `hoverTab` / `hoverMsgId` / `heldMsgId`. `hitButton(x, y)`
-  (footer chips + pending buttons) and `hitTabbar(x, y)` (tabs + `<` `>` `+`).
-  `onHover()` feeds `hoverBtn`; a left press sets `heldBtn` (the wheel does NOT
-  press: it has no release) and, on the chips only, `clickChip`: the action
-  fires on the release over the same chip (`chipClick()` → `openModelPicker()` /
-  `toggleAgent()`), like the menu of the own message boxes.
-- `src/ui/status.js`: `renderFooter()` now **returns the click zones**
-  (`this.footerZones`, ids `model` / `mode`) and paints the hover/hold mood of
-  each chip.
-- `src/ui/tabbar.js`: `renderTabbar()` receives `heldTabId`; `<` `>` `+` have
-  hover (the `+` did not have it) and hold, tabs glow brighter while held.
-- `src/ui/messages.js`: `titleRow()` / `hintRow()` take a `mood`
-  (0 normal · 1 hover · 2 held): `⧉` `✓` `✗` light up.
-- `src/core/ansi.js`: `buttonMood(t, mood)` returns the theme-native style of
-  each state (`button.hoverBg/hoverFg`, `palette.selectedBg/selected`), so the
-  buttons look right on the light theme too; `luminance()` / `readableOn()` keep
-  the held glyph readable over any backdrop.
-- Tests in `scripts/test.js` (5 new): footer zones, chip hover/hold/click,
-  wheel-does-not-press, `+` hover, tab hold, `<` `>` hold + keep scrolling,
-  `⧉`/`✓`/`✗` hover.
-
----
-
-## 2. Other pending items from the session
-
-- Nothing else from the interrupted session. The backlog of `things.md`
-  (workspace editing + autocomplete, middle click closes a tab, tab
-  enumeration, resizable tabs) is **not** part of this task: it is still open
-  if the user asks for it.
+- **Workspaces editable** (`/workspace`): `r` rename (inline editor in
+  `overlays.js` type `ws-rename`), `c` color (palette picker `ws-colors`),
+  `x` close (only empty, never the last one); the same three options with a
+  **right click** as a menu (`ws-actions`). `store.js` gained `slug()`,
+  `findWorkspace()`, `renameWorkspace()`, `setWorkspaceColor()`,
+  `deleteWorkspace()`.
+- **`/workspace be` autocompletes**: the popup suggests the workspaces that
+  contain the partial (`updatePopup()`, kind `ws-names`) and a unique prefix
+  switches instead of creating. `commandFor()` in `app.js` decides whether a
+  completed command runs (a label with `<placeholder>` still waits for its
+  argument).
+- **Middle click on a tab closes it** (`closeChatById`, never the last one;
+  its pending messages go out with it).
+- **No more `1.` enumeration** in the tab titles: the numbers only appear in
+  compact mode, where they are the clickable label. The digits `1…9` always
+  write in the box: the jump is `ALT+1…9`.
+- **Tabs shrink like a browser**: `planTabs()` starts each tab at the width of
+  its name (capped at `MAX_TAB`) and gives up proportionally when they do not
+  fit (minimum `MIN_TITLE` = 6): varied widths, short names keep whole, no
+  padding to fill the bar. Only when not even the minimum fits does the bar go
+  compact. Reported mid-session ("before shrinking it jumped to compact all at
+  once"): fixed with this continuum (it used to jump from fits to numbers).
+- **`<` `>` scroll freely**: the compact window starts EXACTLY at `tabOffset`
+  and never snaps back to the active tab. `store.tabAuto` keeps the "follow the
+  visible tab" behavior only until the user scrolls (`scrollTabs` turns it off),
+  and `planTabs(..., keepActive)` slides the window ONCE when the visible tab
+  changes on a very narrow screen. When the active tab is out of view the
+  counter says `shown/total · #n`.
+- **guides/queue verified** (the semantics of `things.md` were already right):
+  guides all go out at once with a tool result or at the end of the turn
+  (`flushHints`), queued ones one by one (`onTurnEnd`), nothing goes out on
+  `esc`, only the queue merges. New test: several guides at once.
+- **`CTRL+⏎` fix**: the app negotiates xterm `modifyOtherKeys` (`ESC[>4;2m`)
+  but the parser did not understand its form `CSI 27;mod;code~`, so on those
+  terminals the modifier was lost and it looked like a plain `⏎` (guide).
+  `keys.js` now reads it: `CTRL+⏎` queues in both protocols (test with both).
 
 ---
 
@@ -70,3 +74,6 @@ How it is implemented (follow the same pattern for anything new):
   calls; `footerFits()` in `src/ui/status.js` is unused. Both are dead code.
 - The `+` button falls off the tab bar before the counter on very narrow
   terminals (deliberate: the counter wins).
+- Some terminals cannot tell `CTRL+⏎` from `⏎` at all (they send a plain `\r`
+  when the keyboard protocol is refused): there the message is a guide and
+  nothing can be done from the app.
