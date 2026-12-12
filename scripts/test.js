@@ -3178,28 +3178,54 @@ await okAsync('the think level travels in the request (and off when none)', asyn
   app.destroy()
 })
 
-await okAsync('a model that thinks shows its thinking before the answer', async () => {
-  // el API manda reasoning_content aparte: se pinta dimido, con su 🧠
+await okAsync('the thinking: Thinking… on the status line, and a clic shows it', async () => {
+  // el API manda reasoning_content aparte: el pensamiento tiene su parte, la
+  // barra de estado lleva su indicador (clic lo abre/cierra) y al acabar dice
+  // cuánto tardó
   apiExtra.push({ id: 'qwen/qwq-32b-preview', owned_by: 'qwen' })
   apiRazona = true
-  const app = makeApp()
-  await app.start()
-  forgetApiKey('nvidia')
-  saveApiKey('nvidia', 'nvapi-test-123')
-  await app.detectModels()
-  await type(app, '/model qwen/qwq-32b-preview\r')
-  await type(app, 'hola\r')
-  assert.ok(await waitFor(() => !app.store.active.busy, 5000), 'the answer arrives')
-  const respuesta = app.store.active.messages.filter((m) => m.role === 'assistant').at(-1)
-  const razona = respuesta.parts.find((p) => p.type === 'reason')
-  assert.ok(razona, 'the thinking has its own part')
-  assert.match(razona.text, /estoy pensando/, `with its text: ${razona.text}`)
-  app.render()
-  assert.ok(app.screen.toPlain().join('\n').includes('🧠'), 'and its 🧠 is painted')
-  apiRazona = false
-  apiExtra.length = 0
-  forgetApiKey('nvidia')
-  app.destroy()
+  try {
+    const app = makeApp()
+    await app.start()
+    forgetApiKey('nvidia')
+    saveApiKey('nvidia', 'nvapi-test-123')
+    await app.detectModels()
+    await type(app, '/model qwen/qwq-32b-preview\r')
+    await type(app, 'hola\r')
+    assert.ok(await waitFor(() => !app.store.active.busy, 5000), 'the answer arrives')
+    const respuesta = app.store.active.messages.filter((m) => m.role === 'assistant').at(-1)
+    const razona = respuesta.parts.find((p) => p.type === 'reason')
+    assert.ok(razona, 'the thinking has its own part')
+    assert.match(razona.text, /estoy pensando/, `with its text: ${razona.text}`)
+    // tardó algo: queda medido (ms), que es lo que dice el indicador
+    assert.ok(razona.ms >= 0, `and how long it took: ${razona.ms}ms`)
+    app.render()
+    const estado = app.screen.toPlain()[app.currentLayout().status.y]
+    assert.match(estado, /Thought/, `the status line says it: ${JSON.stringify(estado)}`)
+    assert.match(estado, /●/, 'with its small circle, not a dash')
+    // escondido de entrada: no se pinta hasta que lo pides
+    assert.ok(!app.screen.toPlain().join('\n').includes('estoy pensando'),
+      'the thinking is hidden until you ask for it')
+    // un clic en el indicador lo muestra (greyed out)
+    const zona = app.statusZones.find((z) => z.id === 'think-toggle')
+    assert.ok(zona, 'the indicator is clickable')
+    const sy = app.currentLayout().status.y
+    await type(app, `\x1b[<0;${zona.x + 3};${sy + 1}M`)
+    await type(app, `\x1b[<0;${zona.x + 3};${sy + 1}m`)
+    app.render()
+    assert.ok(razona.open, 'the part opens')
+    assert.ok(app.screen.toPlain().join('\n').includes('estoy pensando'), 'and it is painted')
+    assert.ok(app.screen.toPlain().join('\n').includes('Thinking') === false, 'without the Thinking… of while it thinks')
+    // otro clic lo esconde
+    await type(app, `\x1b[<0;${zona.x + 3};${sy + 1}M`)
+    await type(app, `\x1b[<0;${zona.x + 3};${sy + 1}m`)
+    assert.equal(razona.open, false, 'and another clic hides it')
+    apiExtra.length = 0
+    forgetApiKey('nvidia')
+    app.destroy()
+  } finally {
+    apiRazona = false
+  }
 })
 
 await okAsync('[Image N] paints as a chip and erases whole', async () => {

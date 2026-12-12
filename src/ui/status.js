@@ -10,11 +10,44 @@ import { buttonMood } from '../core/ansi.js'
 
 /**
  * Status line above the input box (just spinner / activity).
+ * With a model that THINKS, the line carries its indicator: "⠋ Thinking..."
+ * while it thinks and "● Thought ● 4.4 seconds" when it is done — and BOTH are
+ * clickable: they show or hide the thinking (greyed out, in the chat).
+ * @returns {Array<{id:'think-toggle', x, y, w}>} the clickable zone, if any
  */
 export function renderStatus(screen, t, rect, state) {
   const { x, y, w } = rect
   const st = t.status
   screen.fill(x, y, w, 1, { bg: st.bg })
+  const zones = []
+
+  // --- el indicador de pensar (si hay pensamiento que mostrar) -------------
+  if (state.think) {
+    const pensando = !state.think.ms
+    const icono = pensando
+      ? t.glyphs.spinner[state.spinner % t.glyphs.spinner.length]
+      : '●'
+    const txt = pensando
+      ? ' Thinking…'
+      : ` Thought ● ${fmtSegundos(state.think.ms)} seconds`
+    const colorIcono = { fg: pensando ? t.msgAssistant.em : t.msgAssistant.em, bold: true }
+    const colorTexto = { fg: st.accent }
+    let col = x + 1
+    screen.text(col, y, icono, colorIcono, w - col)
+    col += strWidth(icono)
+    screen.text(col, y, txt, colorTexto, w - col)
+    col += strWidth(txt)
+    // qué hace un clic: mostrarlo o esconderlo
+    const pista = state.think.open ? '  ⌁ clic para esconderlo' : '  ⌁ clic para verlo'
+    screen.text(col, y, pista, { fg: st.fg, dim: true }, w - col)
+    col += strWidth(pista)
+    zones.push({ id: 'think-toggle', x: x + 1, y, w: col - x - 1 })
+    // si está pensando, todavía se puede interrumpir
+    if (state.streaming) {
+      screen.text(col, y, '   ⌁ esc to interrupt', { fg: st.warn, dim: true }, w - col)
+    }
+    return zones
+  }
 
   const left = []
   if (state.streaming) {
@@ -29,6 +62,13 @@ export function renderStatus(screen, t, rect, state) {
     screen.text(col, y, txt, style, w - col)
     col += strWidth(txt)
   }
+  return zones
+}
+
+/** Milliseconds as seconds with one decimal: 4400 -> "4.4" */
+function fmtSegundos(ms) {
+  const s = Number(ms || 0) / 1000
+  return s >= 10 ? String(Math.round(s)) : String(Math.round(s * 10) / 10)
 }
 
 /**

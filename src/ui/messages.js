@@ -15,6 +15,12 @@ import { highlightLine } from './highlight.js'
 /** Segment: [text, style] */
 const S = (text, style) => [text, style]
 
+/** Milliseconds as seconds with one decimal: 4400 -> "4.4" */
+function fmtSegundos(ms) {
+  const s = Number(ms || 0) / 1000
+  return s >= 10 ? String(Math.round(s)) : String(Math.round(s * 10) / 10)
+}
+
 // ---------------------------------------------------------------------------
 // Inline markdown
 // ---------------------------------------------------------------------------
@@ -538,9 +544,16 @@ function renderAssistantMessage(msg, t, width, chat) {
         out.push(line)
       }
     } else if (part.type === 'reason') {
-      // el pensamiento del modelo: aparte, dimido y en cursiva, con su 🧠
-      const estilo = { fg: t.msgAssistant.em, italic: true, dim: true }
-      out.push([S('  ', base), S('🧠 ', estilo), S('pensando…', estilo)])
+      // el pensamiento del modelo: se ve al pedirlo (clic en "Thinking..." de
+      // la barra de estado), greyed out, con su cabecera y lo que tardó
+      if (!part.open) continue
+      const estilo = { fg: t.base.dim, italic: true, dim: true }
+      if (part.ms) {
+        // acabado: cuánto tardó, con su símbolo (no un guión)
+        out.push([S('  ', base), S('● ', { fg: t.msgAssistant.em, bold: true }), S('Thought', estilo), S(' ● ', { fg: t.msgAssistant.em }), S(`${fmtSegundos(part.ms)} seconds`, estilo)])
+      } else {
+        out.push([S('  ', base), S('⠋ ', { fg: t.msgAssistant.em, bold: true }), S('Thinking…', estilo)])
+      }
       for (const line of mdBlocks(part.text || '', t, width - 6, estilo, 6)) {
         out.push([S('     ', base), ...line.map(([txt, st]) => S(txt, st))])
       }

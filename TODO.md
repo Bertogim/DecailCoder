@@ -95,3 +95,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 ## Ruta clicable
 
 - [x] 40. Si clicas abajo en la ruta actual, se abre /cd (la ruta de la barra de abajo es un botón: con el ratón encima se pinta como enlace y un clic abre el navegador de carpetas; el `56/1M` de al lado sigue sin ser clicable)
+
+## Thinking
+
+- [x] 41. El think como `⠋ Thinking…` en la barra de estado; un clic muestra el pensamiento greyed out, otro clic lo esconde; al acabar, cuánto tardó: `● Thought ● 4.4 seconds` (el guión es un círillo `●`, no un `-`)

@@ -33,7 +33,7 @@ import { loadPrefs, savePrefs, toggleEn } from './state/prefs.js'
 
 /** What is clickable in the bottom bar: the chips (model / mode / think) and
  * the current path, which opens /cd */
-const CHIPS = ['model', 'mode', 'think', 'cwd']
+const CHIPS = ['model', 'mode', 'think', 'cwd', 'think-toggle']
 /** Buttons of the pending windows (⧉ / ✓ / ✗) */
 const PENDING_BUTTONS = ['merge', 'confirm', 'cancel']
 
@@ -96,6 +96,8 @@ export class App {
     this.selecting = false
     this.popupZones = []
     this.overlayZones = []
+    // clickable zone of the status line (the Thinking… indicator)
+    this.statusZones = []
     this.pendingZones = []
     this.cwdBefore = null
     // notices (stacked at the top); `toast` stays the most recent one
@@ -281,10 +283,12 @@ export class App {
       heldMsgId: this.heldMsgId,
     })
     this.msgView = this.msgRender ? this.msgRender.view : null
-    renderStatus(s, t, layout.status, {
+    this.statusZones = renderStatus(s, t, layout.status, {
       streaming: !!chat?.busy,
       label: this.store.status.text,
       spinner: this.frame,
+      // el pensamiento del último mensaje, si lo hay (su indicador es clicable)
+      think: this.pensamientoActual(),
     })
 
     const streaming = !!chat?.busy
@@ -358,6 +362,20 @@ export class App {
     }
 
     s.flush()
+  }
+
+  /**
+   * The thinking of the LAST message of the active chat, if it has one: what
+   * the indicator of the status line shows (and what a clic opens or hides).
+   * @returns {{ms:number, open:boolean}|null}
+   */
+  pensamientoActual() {
+    const chat = this.store.active
+    const ultimo = chat?.messages[chat.messages.length - 1]
+    if (!ultimo || ultimo.role !== 'assistant') return null
+    const razona = (ultimo.parts || []).find((p) => p.type === 'reason')
+    if (!razona) return null
+    return { ms: razona.ms || 0, open: !!razona.open, part: razona }
   }
 
   /** Shortcut: short path of the current directory */
@@ -815,6 +833,11 @@ export class App {
     const layout = this.currentLayout()
     if (y === layout.footer.y) {
       const z = this.footerZones.find((z) => x >= z.x && x < z.x + z.w)
+      return z ? z.id : null
+    }
+    // la línea de estado, cuando lleva el indicador de pensar (clic lo abre)
+    if (y === layout.status.y) {
+      const z = this.statusZones.find((z) => x >= z.x && x < z.x + z.w)
       return z ? z.id : null
     }
     const pz = this.pendingZones.find((z) => y === z.y && x >= z.x && x < z.x + z.w)
@@ -1341,6 +1364,16 @@ export class App {
     else if (id === 'think') this.openThinkPicker()
     // a clic en la ruta de abajo: el navegador de carpetas (/cd)
     else if (id === 'cwd') this.openCd()
+    // un clic en "Thinking…"/"Thought …": muestra o esconde el pensamiento
+    else if (id === 'think-toggle') this.togglePensamiento()
+  }
+
+  /** Muestra o esconde el pensamiento del último mensaje (está greyed out) */
+  togglePensamiento() {
+    const pensamiento = this.pensamientoActual()
+    if (!pensamiento?.part) return
+    pensamiento.part.open = !pensamiento.part.open
+    this.scheduleRender()
   }
 
   /** Picker of the thinking levels of the model in use (none/low/medium/high) */

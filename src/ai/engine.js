@@ -97,8 +97,13 @@ async function providerTurn(chat, userText, ctx, token, { provider, key, model, 
     const msg = chat.assistant('')
     const part = msg.parts[0]
     // a model that THINKS sends its reasoning apart: it goes in its own part,
-    // dimmed, before the answer (only if it actually sends it)
+    // dimmed, before the answer (only if it actually sends it). The part knows
+    // how long it thought (ms), which is what the indicator shows at the end
     let razona = null
+    let t0 = 0
+    const cierraRazon = () => {
+      if (razona && !razona.ms) razona.ms = Date.now() - t0
+    }
     await streamChat({
       provider,
       key,
@@ -110,17 +115,18 @@ async function providerTurn(chat, userText, ctx, token, { provider, key, model, 
         if (!razona) {
           razona = reasonPart()
           msg.parts.splice(0, 0, razona) // el pensamiento va ANTES de la respuesta
-          part.text = part.text // (la parte de texto sigue siendo la de responder)
+          t0 = Date.now()
         }
         razona.text += piece
-        ctx.setStatus(`thinking (${name})…`, 'run')
         ctx.emit()
       },
       onChunk: (piece) => {
+        cierraRazon() // llegó la respuesta: el pensamiento acabó
         part.text += piece
         ctx.emit()
       },
     })
+    cierraRazon() // o acabó el turno sin respuesta
     if (!part.text && !token.aborted) part.text = '*(the model returned nothing)*'
     if (token.aborted) part.text += '\n\n*(interrupted)*'
     ctx.setStatus('ready', 'ok')
