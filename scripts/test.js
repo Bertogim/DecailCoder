@@ -3174,6 +3174,68 @@ await okAsync('a model that thinks shows its thinking before the answer', async 
   app.destroy()
 })
 
+await okAsync('[Image N] paints as a chip and erases whole', async () => {
+  savePrefs(prefsVacios())
+  const app = makeApp()
+  await app.start()
+  setClipboardReader(() => null)
+  setClipboardImageReader(() => ({ mime: 'image/png', data: 'iVBORw0KGgo=', bytes: 2048 }))
+  await type(app, '\x16') // pegar la imagen
+  await type(app, ' y un texto')
+  app.render()
+  const l = app.currentLayout().input
+  const celdas = app.screen.cells[l.y + 1].filter((c) => /[\[Image\ 1\]]/.test(c.ch))
+  const fondos = [...new Set(celdas.map((c) => c.key.split('|')[1]))]
+  assert.ok(fondos.includes(app.store.theme.buttonPrimary.bg),
+    `the marker carries the background of a button: ${fondos.join(', ')}`)
+  // y se borra entera: ni un carácter suelto
+  app.buffer.cx = 3 // dentro de "[Image 1]"
+  await type(app, '\x7f') // backspace
+  assert.equal(app.buffer.value, ' y un texto', 'the whole chip went away')
+  assert.equal(app.imagenes.length, 0, 'y su imagen se fue con él')
+  // y borrando hacia adelante, también
+  setClipboardImageReader(() => ({ mime: 'image/png', data: 'OTRA', bytes: 10 }))
+  await type(app, '\x16')
+  // el cursor quedó al principio (donde estaba el chip borrado): entra aquí
+  assert.equal(app.buffer.value, '[Image 1] y un texto')
+  app.buffer.cx = 3 // dentro del chip
+  await type(app, '\x1b[3~') // delete
+  assert.equal(app.buffer.value, ' y un texto', 'delete dentro se lo lleva entero')
+  setClipboardReader(null)
+  setClipboardImageReader(null)
+  app.destroy()
+})
+
+await okAsync('the real image travels to the API, not the text of the marker', async () => {
+  apiExtra.push({ id: 'nvidia/nemotron-3.5-super-vl-120b-a12b', owned_by: 'nvidia' })
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.detectModels()
+  await type(app, '/model nvidia/nemotron-3.5-super-vl-120b-a12b\r')
+  setClipboardReader(() => null)
+  setClipboardImageReader(() => ({ mime: 'image/png', data: 'LOSBYTESREALES', bytes: 4096 }))
+  await type(app, '\x16')
+  await type(app, ' qué se ve\r')
+  await new Promise((r) => setTimeout(r, 600))
+  const contenido = lastChatBody?.messages?.at(-1)?.content
+  assert.ok(Array.isArray(contenido), 'the message goes with parts')
+  assert.ok(contenido.some((p) => p.type === 'text' && p.text.includes('[Image 1]')), 'the text says it')
+  const imagen = contenido.find((p) => p.type === 'image_url')
+  assert.ok(imagen, 'and the real image goes with it')
+  assert.equal(imagen.image_url.url, 'data:image/png;base64,LOSBYTESREALES', 'with its bytes')
+  // en el historial se ve como chip (con su fondo)
+  app.render()
+  const fila = app.screen.toPlain().find((r) => r.includes('[Image 1]') && r.includes('qué se ve'))
+  assert.ok(fila, 'the message is in the history')
+  setClipboardReader(null)
+  setClipboardImageReader(null)
+  apiExtra.length = 0
+  forgetApiKey('nvidia')
+  app.destroy()
+})
+
 await okAsync('an invalid key is not saved', async () => {
   apiFail = true
   try {

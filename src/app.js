@@ -599,10 +599,12 @@ export class App {
       case 'backspace':
         this.buffer.backspace()
         this.syncInputHeight()
+        this.soltarImagenesBorradas()
         return this.afterEdit()
       case 'delete':
         this.buffer.del()
         this.syncInputHeight()
+        this.soltarImagenesBorradas()
         return this.afterEdit()
       case 'left':
         this.buffer.moveLeft()
@@ -651,6 +653,16 @@ export class App {
       this.syncInputHeight()
       this.afterEdit()
     }
+  }
+
+  /**
+   * An [Image N] erased from the box takes its image with it: what is no
+   * longer in the text is no longer attached to the message.
+   */
+  soltarImagenesBorradas() {
+    if (!this.imagenes.length) return
+    const texto = this.buffer.value
+    this.imagenes = this.imagenes.filter((_, i) => texto.includes(`[Image ${i + 1}]`))
   }
 
   /**

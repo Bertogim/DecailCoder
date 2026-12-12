@@ -90,6 +90,19 @@ export class TextBuffer {
   backspace() {
     if (this.cx > 0) {
       const cur = this.current
+      // an [Image N] is ONE piece: erasing inside it erases it whole
+      const texto = cur.join('')
+      const marca = /\[Image \d+\]/g
+      let m
+      while ((m = marca.exec(texto))) {
+        const fin = m.index + m[0].length
+        if (this.cx > m.index && this.cx <= fin) {
+          this.lines[this.cy] = texto.slice(0, m.index) + texto.slice(fin)
+          this.cx = m.index
+          this._wrap = null
+          return
+        }
+      }
       cur.splice(this.cx - 1, 1)
       this.lines[this.cy] = cur.join('')
       this.cx -= 1
@@ -110,6 +123,19 @@ export class TextBuffer {
   del() {
     const cur = this.current
     if (this.cx < cur.length) {
+      // an [Image N] is ONE piece: erasing inside it erases it whole
+      const texto = cur.join('')
+      const marca = /\[Image \d+\]/g
+      let m
+      while ((m = marca.exec(texto))) {
+        const fin = m.index + m[0].length
+        if (this.cx >= m.index && this.cx < fin) {
+          this.lines[this.cy] = texto.slice(0, m.index) + texto.slice(fin)
+          this.cx = m.index
+          this._wrap = null
+          return
+        }
+      }
       cur.splice(this.cx, 1)
       this.lines[this.cy] = cur.join('')
       this._wrap = null

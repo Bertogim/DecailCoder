@@ -51,7 +51,24 @@ export function renderInput(screen, t, rect, buf, opts = {}) {
     const row = rows[idx]
     const rowY = by + 1 + r
     if (!row || !row.text) continue
-    screen.text(innerX, rowY, row.text, { fg: t.input.fg, bg: t.input.bg }, innerW)
+    // an [Image N] is not text: it paints with its own background (a chip),
+    // so it is told apart from what you type
+    const partes = row.text.split(/(\[Image \d+\])/g)
+    let col = innerX
+    for (const parte of partes) {
+      if (!parte) continue
+      if (/^\[Image \d+\]$/.test(parte)) {
+        screen.fill(col, rowY, strWidth(parte), 1, { bg: t.buttonPrimary.bg })
+        screen.text(col, rowY, parte, {
+          fg: t.buttonPrimary.fg,
+          bg: t.buttonPrimary.bg,
+          bold: true,
+        }, strWidth(parte))
+      } else {
+        screen.text(col, rowY, parte, { fg: t.input.fg, bg: t.input.bg }, innerW - (col - innerX))
+      }
+      col += strWidth(parte)
+    }
   }
 
   // placeholder

@@ -19,7 +19,7 @@ const S = (text, style) => [text, style]
 // Inline markdown
 // ---------------------------------------------------------------------------
 
-const INLINE_RE = /(\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_|`[^`\n]+`|~~[^~\n]+~~|!?\[[^\]\n]*\]\([^)\n]+\)|<(?:https?|ftp):\/\/[^>\s]+>)/g
+const INLINE_RE = /(\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_|`[^`\n]+`|~~[^~\n]+~~|!?\[[^\]\n]*\]\([^)\n]+\)|\[Image \d+\]|<(?:https?|ftp):\/\/[^>\s]+>)/g
 
 /** The url dim, after a link or an image (with its title, if it has one) */
 const urlSuffix = (t, baseStyle, url, titulo) => {
@@ -37,6 +37,9 @@ export function mdInline(text, t, baseStyle, extra = {}) {
   const code = { ...baseStyle, fg: t.code.fg, bg: t.code.bg }
   const strike = { ...baseStyle, strike: true }
   const link = { ...baseStyle, fg: t.msgAssistant.em, underline: true }
+  // an [Image N] is not text: it is the image you pasted, and it paints with
+  // the background of a button so it stands out from the rest
+  const imagen = { ...baseStyle, fg: t.buttonPrimary.fg, bg: t.buttonPrimary.bg, bold: true }
 
   let last = 0
   INLINE_RE.lastIndex = 0
@@ -51,6 +54,8 @@ export function mdInline(text, t, baseStyle, extra = {}) {
     const inner = tok.slice(triple ? 3 : doble ? 2 : 1, triple ? -3 : doble ? -2 : -1)
     if (tok[0] === '`') out.push(S(inner, code))
     else if (tok.startsWith('~~')) out.push(S(inner, strike))
+    // [Image N]: the pasted image, as a chip with its own background
+    else if (/^\[Image \d+\]$/.test(tok)) out.push(S(tok, imagen))
     // ![alt](url "title"): an image is its alt text, with the url and the
     // title of it dim after (in a terminal they are read)
     else if (tok.startsWith('![')) {
@@ -441,7 +446,11 @@ function renderUserMessage(msg, t, width, glow = 0) {
       S(BOX.rounded.v, { fg: boxBorder, bg: boxBg }),
       S(' ', { bg: boxBg }),
     ]
-    for (const [txt, st] of line) segs.push(S(txt, { ...st, bg: boxBg }))
+    for (const [txt, st] of line) {
+      // a segment that brings its own background (an [Image N] chip) keeps it:
+      // the one of the box is only for what does not paint its own
+      segs.push(S(txt, st.bg ? st : { ...st, bg: boxBg }))
+    }
     const used = lineSegWidth(line)
     segs.push(S(' '.repeat(Math.max(0, bodyW - used)) + ' ', { bg: boxBg }))
     segs.push(S(BOX.rounded.v, { fg: boxBorder, bg: boxBg }))

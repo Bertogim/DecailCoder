@@ -77,3 +77,8 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 - [x] 32. `think` si el modelo se pone a pensar y `variants` (none/low/medium/high) si existen, pero sin forzar: el chip ● think aparece solo si el modelo piensa (r1, qwq, magistral, gpt-oss, glm, kimi, nemotron, reasoning…), su selector abre none/low/medium/high, el nivel viaja al API (`chat_template_kwargs.thinking` + `reasoning_effort`) y el pensamiento que llega aparte se pinta con su 🧠 antes de la respuesta
 - [x] 33. Que la ★ de favorito esté pintada de amarillo en cualquier lista (en el picker y donde aparezca: el ★ va en el color em del tema, en negrita)
 - [x] 34. Un flag en los tests para probar contra la API real, preguntando permiso al usuario y sin usarse por defecto (`DECAIL_TEST_REAL_API=1 node scripts/test.js`: pregunta sí/no por la terminal, lee la clave de la carpeta real y gasta de verdad; sin el flag, o si no hay terminal o el usuario dice que no, no se toca la red)
+
+## Imágenes pegadas
+
+- [x] 35. Que los `[Image x]` tengan otro color de fondo más importante, para diferenciarlos del texto (chip con el fondo del botón primario, en la caja y en el historial; y si los borras, se borra todo el segmento de una y su imagen se suelta)
+- [x] 36. A la IA se le pasa la imagen de verdad (`image_url` con el `data:…;base64` real de lo que pegaste, no solo el texto del marcador; comprobado de punta a punta con test)
