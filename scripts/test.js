@@ -1670,6 +1670,26 @@ await okAsync('typing a path in the line navigates there (⏎)', async () => {
   app.destroy()
 })
 
+await okAsync('typing in the path line autocompletes the list below', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/cd\r')
+  // teclear una carpeta que aún no existe del todo: la lista de abajo se pone
+  // en su última carpeta existente, con la que coincide marcada
+  await type(app, 'src/u')
+  const ov = app.store.overlay
+  assert.equal(ov.edit, true)
+  assert.equal(ov.input.value, 'src/u')
+  const marcado = ov.items[ov.index]
+  assert.equal(marcado.label, 'ui/', `la que coincide queda marcada: ${marcado.label}`)
+  assert.ok(ov.items.some((i) => i.label === 'ai/'), 'y la lista es la de src/')
+  // el valor de la línea se pinta con el color normal, no el de la selección
+  app.render()
+  const fila = app.screen.toPlain().find((l) => l.includes('path:'))
+  assert.ok(fila && fila.includes('src/u'), `la línea muestra lo escrito: ${JSON.stringify(fila)}`)
+  app.destroy()
+})
+
 await okAsync('a click on the line drops the cursor there, and ␈ keeps the path', async () => {
   const app = makeApp()
   await app.start()

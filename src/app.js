@@ -2075,7 +2075,52 @@ export class App {
   cdRefresh(dir, index = 0) {
     const ov = this.store.overlay
     const extra = ov && ov.purpose ? { purpose: ov.purpose, wsId: ov.wsId } : {}
-    this.store.openOverlay(this.cdOverlay(dir, index, extra))
+    const nuevo = this.cdOverlay(dir, index, extra)
+    // con la línea de path a medio escribir, lo escrito SE CONSERVA: el
+    // autocompletado mueve la lista de abajo, no lo que tú tecleas
+    if (ov && ov.edit && ov.input) {
+      nuevo.edit = true
+      nuevo.input = ov.input
+    }
+    this.store.openOverlay(nuevo)
+  }
+
+  /**
+   * Mientras se escribe en la línea de path, la lista de abajo se pone al día
+   * AUTCOMPLETANDO: se muestra el contenido de la última carpeta de lo escrito
+   * que exista, y la que empieza por lo que falta queda marcada (como el tab
+   * del shell). Nada se elige todavía: ⏎ va a donde diga la línea.
+   */
+  cdAutocompletar(ov) {
+    if (!ov || ov.type !== 'cd' || !ov.edit) return
+    const texto = String(ov.input.value || '')
+    if (!texto.trim()) return
+    const base = ov.purpose === 'ws' ? ov.ruta : this.store.cwd
+    const abs = toAbsDir(texto, base)
+    if (!abs) return
+    // la carpeta más profunda de lo escrito que exista (y lo que falta)
+    let dir = abs
+    while (dir && !isDir(dir)) {
+      const padre = parentDir(dir)
+      if (!padre || padre === dir) return
+      dir = padre
+    }
+    if (!dir) return
+    const resto = dir === abs ? '' : abs.slice(dir.length + 1)
+    // reconstruir la lista sobre esa carpeta, con la que coincide marcada
+    const previo = this.store.overlay
+    this.cdRefresh(dir)
+    const ahora = this.store.overlay
+    if (resto) {
+      const q = resto.toLowerCase()
+      const i = (ahora.items || []).findIndex((it) => (it.label || '').toLowerCase().startsWith(q))
+      if (i > 0) ahora.index = i
+    }
+    // el ratón y el teclado siguen donde el usuario estaba
+    if (previo && previo.type === 'cd') {
+      ahora.scrollTop = previo.scrollTop || 0
+      ahora.input.cx = previo.input.cx
+    }
   }
 
   /**
@@ -2113,6 +2158,14 @@ export class App {
       })
     }
     this.cdRefresh(abs, 0)
+    // la línea acaba mostrando la ruta absoluta del destino: el destino ya no
+    // es lo que estabas escribiendo, y el paseo sigue desde ahí
+    const ahora = this.store.overlay
+    if (ahora && ahora.type === 'cd') {
+      ahora.edit = false
+      ahora.input.value = abs
+      ahora.input.end()
+    }
     this.setStatus(shortPath(abs), 'ok')
   }
 
@@ -2205,6 +2258,7 @@ export class App {
         if (!ov.edit) ov.input.value = ''
         ov.edit = true
         ov.input.insert(ev.text.replace(/[\r\n]/g, ''))
+        this.cdAutocompletar(ov)
         this.scheduleRender()
         return
       }
@@ -2217,6 +2271,8 @@ export class App {
         else if (ev.name === 'end') ov.input.end()
         else if (!['up', 'down', 'pageup', 'pagedown'].includes(ev.name)) return
         else ov.edit = false // the arrows leave the line (the switch below moves)
+        // borrar también actualiza la lista de abajo
+        if (ev.name === 'backspace' || ev.name === 'delete') this.cdAutocompletar(ov)
         this.scheduleRender()
         return
       }

@@ -314,9 +314,11 @@ export function renderOverlay(screen, t, overlay, width, height) {
     const innerR = Math.max(4, boxW - 4 - strWidth(etiqueta))
     const valor = String(overlay.input.value || '')
     screen.text(bx + 2, by + 1, etiqueta, { fg: p.item, bg: p.bg }, strWidth(etiqueta))
+    // el valor se pinta con el color de SIEMPRE: el de la selección es para
+    // cuando lleva su fondo puesto, y aquí el fondo es el normal (se veía negro)
     screen.text(
       bx + 2 + strWidth(etiqueta), by + 1, truncate(valor, innerR),
-      { fg: overlay.edit ? p.selected : p.item, bg: p.bg }, innerR,
+      { fg: p.item, bg: p.bg, bold: !!overlay.edit }, innerR,
     )
     if (overlay.edit) {
       const cx = Math.min(innerR, overlay.input.cx || 0)

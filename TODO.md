@@ -26,5 +26,5 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 ## Menú de models
 
 - [x] 13. Menú de models: los 5 más recientes ("recent") desplegados, y favoritos antes, también desplegados (grupos ★ favorites y recent arriba del todo, los dos abiertos por defecto; `f` marca/desmarca y se guarda en prefs.json de la carpeta de datos)
-- [ ] 14. Path: al seleccionar el texto se pone negro, y debería autocompletar mientras escribes
+- [x] 14. Path: al seleccionar el texto se pone negro, y debería autocompletar mientras escribes (el valor se pinta con el color normal en vez del de la selección, que sobre fondo normal se veía negro; y al escribir, la lista de abajo se pone en la última carpeta existente con la que coincide marcada)
 - [ ] 15. Modelo por defecto (o varios: en cada chat nuevo te hace elegir entre ellos)
