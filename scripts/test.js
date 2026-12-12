@@ -14,7 +14,8 @@ import { TextBuffer } from '../src/ui/editor.js'
 import { computeLayout } from '../src/ui/layout.js'
 import { planTabs } from '../src/ui/tabbar.js'
 import { WORKSPACE_COLORS } from '../src/state/store.js'
-import { themeNames } from '../themes/index.js'
+import { themeNames, themes } from '../themes/index.js'
+import { mdInline, mdBlocks } from '../src/ui/messages.js'
 import { helpItems } from '../src/commands.js'
 import { apiKeyOf, forgetApiKey, setFetchImpl, saveApiKey } from '../src/ai/providers.js'
 import { styleToSgr } from '../src/core/ansi.js'
@@ -128,6 +129,57 @@ ok('layout fits on small screens', () => {
   assert.ok(l.messages.h >= 3)
   assert.equal(l.footer.y, 11)
 })
+
+console.log('\ncore: markdown')
+{
+  const t = themes[0]
+  const segs = (text) => mdInline(text, t, { fg: '#ffffff' })
+  ok('bold, italic, both and strike keep their delimiters out', () => {
+    assert.deepEqual(segs('**negrita**').map((s) => s[0]), ['negrita'])
+    assert.deepEqual(segs('*cursiva*').map((s) => s[0]), ['cursiva'])
+    assert.deepEqual(segs('***ambas***').map((s) => s[0]), ['ambas'])
+    assert.deepEqual(segs('~~tachado~~').map((s) => s[0]), ['tachado'])
+    assert.deepEqual(segs('`codigo`').map((s) => s[0]), ['codigo'])
+    assert.ok(segs('**negrita**')[0][1].bold, 'bold is bold')
+    assert.ok(segs('*cursiva*')[0][1].italic, 'italic is italic')
+    const ambas = segs('***ambas***')[0][1]
+    assert.ok(ambas.italic && ambas.bold, 'both at once')
+    assert.ok(segs('~~tachado~~')[0][1].strike, 'strike strikes')
+  })
+  ok('links show their text underlined and the url dim', () => {
+    const s = segs('see [the docs](https://example.com/docs)')
+    assert.deepEqual(s.map((x) => x[0]), ['see ', 'the docs', ' (https://example.com/docs)'])
+    assert.ok(s[1][1].underline, 'the text is underlined')
+    assert.equal(s[2][1].fg, t.msgTool.meta, 'the url goes dim')
+  })
+  ok('images and autolinks', () => {
+    const img = segs('![alt](https://example.com/x.png)')
+    assert.deepEqual(img.map((x) => x[0]), ['alt', ' (https://example.com/x.png)'])
+    const auto = segs('<https://auto.link>')
+    assert.deepEqual(auto.map((x) => x[0]), ['https://auto.link'])
+    assert.ok(auto[0][1].underline, 'underlined')
+  })
+  ok('task lists, nesting and continuation lines', () => {
+    // narrow on purpose: the continuation has to wrap and hang under its item
+    const lineas = mdBlocks('- [ ] pending\n- [x] done\n  - nested item text\n    still the same item', t, 30, { fg: '#fff' })
+    const texto = lineas.map((l) => l.map(([x]) => x).join(''))
+    assert.ok(texto[0].includes('☐'), `empty box: ${texto[0]}`)
+    assert.ok(texto[1].includes('☑'), `checked box: ${texto[1]}`)
+    assert.ok(texto[2].startsWith('  • ') && texto[2].includes('still the'),
+      `nested one level in: ${JSON.stringify(texto[2])}`)
+    assert.ok(texto[3].startsWith('      ') && texto[3].includes('same item'),
+      `hanging indent: ${JSON.stringify(texto[3])}`)
+  })
+  ok('horizontal rules and indented code blocks', () => {
+    const hr = mdBlocks('---', t, 40, { fg: '#fff' })
+    assert.equal(hr.length, 1)
+    assert.match(hr[0].map(([x]) => x).join(''), /─{3,}/)
+    const code = mdBlocks('    const x = 1\n    const y = 2', t, 40, { fg: '#fff' })
+    const texto = code.map((l) => l.map(([x]) => x).join(''))
+    assert.ok(texto.some((l) => l.includes('const x = 1')), `the code is there: ${texto.join('|')}`)
+    assert.ok(texto.some((l) => l.includes('╭')), 'in its box')
+  })
+}
 
 console.log('\ncore: editor')
 ok('inserts and erases multi-line text', () => {

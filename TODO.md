@@ -11,7 +11,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 
 ## Markdown
 
-- [ ] 5. Markdown — compatibilidad full
+- [x] 5. Markdown — compatibilidad full (enlaces, imágenes, autolinks, listas de tarea, listas anidadas con continuación, líneas horizontales, código sangrado, `***ambas***`; y de paso: `*cursiva*` y `~~tachado~~` ya no se comen letras)
 - [ ] 6. El mensaje con markdown ("¿Quieres continuar con el **tab bar renderer**") salía con los asteriscos a la vista
 
 ## Chat

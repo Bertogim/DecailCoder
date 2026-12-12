@@ -17,7 +17,10 @@ const S = (text, style) => [text, style]
 // Inline markdown
 // ---------------------------------------------------------------------------
 
-const INLINE_RE = /(\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_|`[^`\n]+`|~~[^~\n]+~~)/g
+const INLINE_RE = /(\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_|`[^`\n]+`|~~[^~\n]+~~|!?\[[^\]\n]*\]\([^)\n]+\)|<(?:https?|ftp):\/\/[^>\s]+>)/g
+
+/** The url dim, after a link or an image */
+const urlSuffix = (t, baseStyle, url) => [S(` (${url})`, { ...baseStyle, fg: t.msgTool.meta })]
 
 /** Converts text with inline markdown into styled segments */
 export function mdInline(text, t, baseStyle, extra = {}) {
@@ -26,6 +29,7 @@ export function mdInline(text, t, baseStyle, extra = {}) {
   const em = { ...baseStyle, fg: t.msgAssistant.em, italic: true }
   const code = { ...baseStyle, fg: t.code.fg, bg: t.code.bg }
   const strike = { ...baseStyle, strike: true }
+  const link = { ...baseStyle, fg: t.msgAssistant.em, underline: true }
 
   let last = 0
   INLINE_RE.lastIndex = 0
@@ -33,11 +37,30 @@ export function mdInline(text, t, baseStyle, extra = {}) {
   while ((m = INLINE_RE.exec(text))) {
     if (m.index > last) out.push(S(text.slice(last, m.index), baseStyle))
     const tok = m[0]
-    const double = tok[0] === '*' || tok[0] === '_'
-    const inner = tok.slice(double ? 2 : 1, double ? -2 : -1)
-    if (tok.startsWith('**') || tok.startsWith('__')) out.push(S(inner, strong))
-    else if (tok[0] === '`') out.push(S(inner, code))
+    // cuántos delimitadores quitar por cada lado: *** tres, ** y ~~ dos, y
+    // uno para `código`, *cursiva* y _cursiva_
+    const triple = tok.startsWith('***')
+    const doble = !triple && (tok.startsWith('**') || tok.startsWith('__') || tok.startsWith('~~'))
+    const inner = tok.slice(triple ? 3 : doble ? 2 : 1, triple ? -3 : doble ? -2 : -1)
+    if (tok[0] === '`') out.push(S(inner, code))
     else if (tok.startsWith('~~')) out.push(S(inner, strike))
+    // ![alt](url): an image is its alt text, with the url dim after it
+    else if (tok.startsWith('![')) {
+      const mm = /^!\[([^\]]*)\]\(([^)\n]+)\)$/.exec(tok)
+      out.push(S(mm[1] || 'image', em))
+      out.push(...urlSuffix(t, baseStyle, mm[2]))
+    }
+    // [text](url): underlined text + the url dim (in a terminal it is read)
+    else if (tok[0] === '[') {
+      const mm = /^\[([^\]]*)\]\(([^)\n]+)\)$/.exec(tok)
+      out.push(S(mm[1] || mm[2], link))
+      out.push(...urlSuffix(t, baseStyle, mm[2]))
+    }
+    // <https://…>: an autolink, underlined
+    else if (tok[0] === '<') out.push(S(tok.slice(1, -1), link))
+    // ***bold italic***, **bold**, *italic* (and their __ versions)
+    else if (triple) out.push(S(inner, { ...strong, italic: true }))
+    else if (doble) out.push(S(inner, strong))
     else out.push(S(inner, em))
     last = m.index + tok.length
   }
@@ -120,22 +143,72 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
       continue
     }
 
-    // --- lista -----------------------------------------------------------
+    // --- lista (con indentado, casillas y continuación) --------------------
     const li = /^(\s*)([-*+])\s+(.*)$/.exec(raw)
     const ol = /^(\s*)(\d+)[.)]\s+(.*)$/.exec(raw)
     if (li || ol) {
-      const marker = li ? t.glyphs.bullet + ' ' : ol[2] + '. '
-      const content = li ? li[3] : ol[3]
-      // the hanging indent must measure the same as the marker, so the
-      // continuation falls right under the first word
-      const hang = strWidth(marker)
-      const wrapped = wrapWords(content, Math.max(4, width - indent - hang))
+      // - [ ] / - [x]: a task list shows its box
+      const task = li ? /^\[([ xX])\]\s+(.*)$/.exec(li[3]) : null
+      const cajaTxt = task ? (task[1].toLowerCase() === 'x' ? '☑' : '☐') + ' ' : ''
+      const marker = li
+        ? t.glyphs.bullet + ' '
+        : ol[2] + '. '
+      const content = task ? task[2] : li ? li[3] : ol[3]
+      // the indent of the nesting: the marker goes where the text would go
+      const sangre = li ? li[1] : ol[1] || ''
+      const hang = sangre.length + strWidth(marker) + strWidth(cajaTxt)
+      // a deeper-indented line that is not a new block continues the item
+      const sigue = (linea) =>
+        /^\s{2,}\S/.test(linea) &&
+        !/^\s*([-*+]|\d+[.)])\s/.test(linea) &&
+        !/^\s*>/.test(linea) &&
+        !/^\s*(```|~~~)/.test(linea)
+      let texto = content
+      i++
+      while (i < src.length && sigue(src[i])) {
+        texto += ' ' + src[i].trim()
+        i++
+      }
+      const wrapped = wrapWords(texto, Math.max(4, width - indent - hang))
       for (let k = 0; k < wrapped.length; k++) {
-        const segs = [S(pad + (k === 0 ? marker : ' '.repeat(hang)), { ...baseStyle, fg: t.msgAssistant.title })]
+        const segs = [
+          S(pad, baseStyle),
+          S(sangre, baseStyle),
+          S(k === 0 ? cajaTxt + marker : ' '.repeat(hang), { ...baseStyle, fg: t.msgAssistant.title }),
+        ]
         for (const [txt, st] of mdInline(wrapped[k], t, baseStyle)) segs.push(S(txt, st))
         lines.push(segs)
       }
+      continue
+    }
+
+    // --- línea horizontal: --- *** ___ ------------------------------------
+    if (/^\s*([-*_])(?:\s*\1){2,}\s*$/.test(raw)) {
+      lines.push([S(pad + '─'.repeat(Math.max(3, width - indent)), { fg: t.msgTool.meta })])
       i++
+      continue
+    }
+
+    // --- bloque de código sangrado (4 espacios) ----------------------------
+    if (/^ {4}\S/.test(raw)) {
+      const cuerpo = []
+      while (i < src.length && (/^ {4}/.test(src[i]) || (/^\s*$/.test(src[i]) && /^ {4}/.test(src[i + 1] || '')))) {
+        cuerpo.push(src[i].slice(4))
+        i++
+      }
+      const inner = Math.max(4, width - indent - 4)
+      const top = BOX.rounded.tl + ' code ' + BOX.rounded.h.repeat(Math.max(0, inner - 6)) + BOX.rounded.tr
+      lines.push([S(pad + top, { ...baseStyle, fg: t.code.border })])
+      for (const l of cuerpo) {
+        lines.push([
+          S(pad, baseStyle),
+          S(BOX.rounded.v, { ...baseStyle, fg: t.code.border }),
+          S(' ' + padRight(truncate(l, inner - 2), inner) + ' ', { ...baseStyle, fg: t.code.fg, bg: t.code.bg }),
+          S(BOX.rounded.v, { ...baseStyle, fg: t.code.border }),
+        ])
+      }
+      lines.push([S(pad + BOX.rounded.bl + BOX.rounded.h.repeat(inner + 2) + BOX.rounded.br, { ...baseStyle, fg: t.code.border })])
+      lines.push([])
       continue
     }
 
