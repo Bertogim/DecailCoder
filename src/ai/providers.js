@@ -162,6 +162,20 @@ export function setFetchImpl(fn) {
 }
 const http = (input, init) => (fetchImpl || fetch)(input, init)
 
+// --- what the API lists ---------------------------------------------------
+
+/**
+ * Families of model that are NOT text: embeddings, rerankers, image, audio…
+ * The API lists them all together, and the picker is only for what answers
+ * with text, so they are discarded before reaching the list.
+ */
+const NO_TEXTO = /(embed|rerank|bge|clip|ocr|whisper|parakeet|canary|tts|segmentation|segformer|detr|diffusion|florence|nougat|e5-v|vit-|sam-|paligemma|cosmos|vila)/i
+
+/** Is this model id one that answers with text? */
+export function esModeloDeTexto(id) {
+  return !NO_TEXTO.test(String(id || ''))
+}
+
 // --- NVIDIA NIM -----------------------------------------------------------
 
 /** Error text of an answer that is not ok (the API sends {error:{message}}) */
@@ -178,7 +192,8 @@ async function errorText(res) {
 
 /**
  * The models an API key can see: the API itself says so (GET /v1/models), so
- * the list is always the real one and needs no catalog.
+ * the list is always the real one and needs no catalog. The ones that are not
+ * text (embeddings, rerankers, image, audio) are discarded.
  * @returns {Promise<Array<{provider, id, desc}>>}
  */
 export async function listModels(providerId, key) {
@@ -192,7 +207,7 @@ export async function listModels(providerId, key) {
   const list = Array.isArray(data?.data) ? data.data : []
   return list
     .map((m) => ({ provider: p.id, id: String(m.id || ''), desc: String(m.owned_by || '') }))
-    .filter((m) => m.id)
+    .filter((m) => m.id && esModeloDeTexto(m.id))
     .sort((a, b) => a.id.localeCompare(b.id))
 }
 

@@ -2286,6 +2286,8 @@ const API_MODELS = [
   { id: 'nvidia/llama-3.1-nemotron-70b-instruct', owned_by: 'nvidia' },
   { id: 'meta/llama-3.3-70b-instruct', owned_by: 'meta' },
 ]
+// modelos extra que algún test añade a la lista del API (se vacía al acabar)
+const apiExtra = []
 // the API answers them sorted by id: so the first one is the "meta" one
 const API_MODELS_ORDENADOS = [...API_MODELS].sort((a, b) => a.id.localeCompare(b.id))
 const API_SSE =
@@ -2300,7 +2302,7 @@ const fakeFetch = async (url, init = {}) => {
   const u = String(url)
   if (u.endsWith('/v1/models')) {
     if (apiFail) return { ok: false, status: 401, json: async () => ({ error: { message: 'invalid key' } }) }
-    return { ok: true, status: 200, json: async () => ({ data: API_MODELS }) }
+    return { ok: true, status: 200, json: async () => ({ data: [...API_MODELS, ...apiExtra] }) }
   }
   if (u.endsWith('/v1/chat/completions')) {
     if (apiFail) return { ok: false, status: 401, json: async () => ({ error: { message: 'invalid key' } }) }
@@ -2589,6 +2591,27 @@ await okAsync('switching model leaves a notice in the chat (and it does not trav
   await new Promise((r) => setTimeout(r, 400))
   const roles = lastChatBody.messages.map((m) => m.role)
   assert.ok(!roles.includes('switched model to'), 'the notice does not travel')
+  forgetApiKey('nvidia')
+  app.destroy()
+})
+
+await okAsync('models that are not text are discarded', async () => {
+  // el API lista embeddings, rerank e imagen junto a los de texto: solo los
+  // de texto llegan al picker
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  apiExtra.push(
+    { id: 'nvidia/nv-embedqa-e5-v5', owned_by: 'nvidia' },
+    { id: 'nvidia/nv-rerankqa-mistral-4b-v3', owned_by: 'nvidia' },
+    { id: 'baai/bge-m3', owned_by: 'baai' },
+  )
+  await app.detectModels()
+  const ids = app.detectedModels.map((m) => m.id)
+  assert.ok(ids.includes('nvidia/llama-3.1-nemotron-70b-instruct'), 'the text ones are there')
+  assert.ok(!ids.some((i) => /embed|rerank|bge/i.test(i)), `the ones that are not text, out: ${ids.join(', ')}`)
+  apiExtra.length = 0
   forgetApiKey('nvidia')
   app.destroy()
 })
