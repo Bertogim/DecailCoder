@@ -129,7 +129,7 @@ export class App {
     this.modeloQuery = new TextBuffer('')
     // groups unfolded in the model picker (the one in use is, by default)
     this.modeloGrupos = new Map()
-    // favorites, recents and defaults: the taste of the user, on disk
+    // favorites and recents: the taste of the user, on disk
     this.prefs = loadPrefs()
   }
 
@@ -1027,7 +1027,7 @@ export class App {
           this.connectPick((ov.items || [])[ov.index])
           return
         }
-        if (ov.type === 'default-models') {
+        if (ov.type === 'fav-models') {
           const item = (ov.items || [])[ov.index]
           if (item?.modelo) this.elegirModelo(item.modelo)
           this.store.closeOverlay()
@@ -1274,41 +1274,42 @@ export class App {
     this.mergeMode = false
     this.mergeSel.clear()
     this.setStatus('new chat', 'ok')
-    // un chat nuevo se queda con el modelo por defecto (o pregunta cuál)
-    this.modeloPorDefecto()
+    // los favoritos aparecen en el chat nuevo: a elegir con cuál se responde
+    this.favoritosEnChatNuevo()
     return chat
   }
 
   /**
-   * The model of a NEW chat: with one default it is applied (and the chat says
-   * so); with several, the chat asks which one to use; with none, the current
-   * model stays, as always.
+   * The FAVORITES show up in a new chat: with any, the chat asks which one to
+   * use (they are the ones you chose on purpose); with none, the current model
+   * stays, as always. Esc keeps the model the chat already had.
    */
-  modeloPorDefecto() {
-    const defs = this.prefs.defaults
-    if (!defs.length) return
-    if (defs.length === 1) {
-      const m = this.modelFind(defs[0])
-      if (m) this.elegirModelo(m)
-      return
-    }
+  favoritosEnChatNuevo() {
+    const favs = this.prefs.favorites.map((c) => this.modelFind(c)).filter(Boolean)
+    if (!favs.length) return
     this.store.openOverlay({
-      type: 'default-models',
-      minWidth: 52,
+      type: 'fav-models',
+      minWidth: 62,
+      // long labels (model ids): the label column takes almost the whole box
+      labelShare: 0.9,
       title: 'which model for this chat',
       index: 0,
       scrollTop: 0,
-      items: defs.map((clave) => {
-        const m = this.modelFind(clave)
-        const p = m ? providerById(m.provider) : null
+      items: favs.map((m) => {
+        const p = providerById(m.provider)
+        const marcas = [
+          p?.name || m.provider,
+          `${m.provider}/${m.id}` === `${this.store.provider}/${this.store.model}` ? '✓' : '',
+        ].filter(Boolean).join(' ')
         return {
           modelo: m,
-          provider: m?.provider,
-          id: m?.id,
-          label: m ? m.id : clave,
-          desc: m ? m.desc || '' : 'not available',
+          provider: m.provider,
+          id: m.id,
+          label: m.id,
           // the color of its company, like in the tree of the picker
           color: p?.color,
+          // on the right: who serves it, and the ✓ of the one in use
+          shortcut: marcas,
         }
       }),
     })
@@ -1700,23 +1701,6 @@ export class App {
     if (antes?.type === 'models') this.store.openOverlay(this.modelsOverlay(antes.scrollTop || 0))
   }
 
-  /** d over a row of the picker: default for the new chats (or not anymore) */
-  modeloDefToggle(item) {
-    if (!item || !item.provider || !item.id) return
-    const clave = `${item.provider}/${item.id}`
-    const { lista, dentro } = toggleEn(this.prefs.defaults, clave)
-    this.prefs.defaults = lista
-    savePrefs(this.prefs)
-    this.showToast(
-      dentro
-        ? `${item.id} is the default for the new chats`
-        : `${item.id} is not the default anymore`,
-      'ok',
-    )
-    const antes = this.store.overlay
-    if (antes?.type === 'models') this.store.openOverlay(this.modelsOverlay(antes.scrollTop || 0))
-  }
-
   /** The 5 most recent models (the chosen ones, most recent first) */
   modelosRecientes() {
     return this.prefs.recents.slice(0, 5)
@@ -1745,13 +1729,12 @@ export class App {
       grupos.get(m.provider).push(m)
     }
 
-    /** a row of a model: with its color, the ★ of a favorite, the ◆ of a
-   * default and the ✓ of the one in use */
+    /** a row of a model: with its color, the ★ of a favorite and the ✓ of
+   * the one in use */
     const filaModelo = (m, { grupo, depth, color, fav = false }) => {
       const clave = `${m.provider}/${m.id}`
       const marcas = [
         fav || this.prefs.favorites.includes(clave) ? '★' : '',
-        this.prefs.defaults.includes(clave) ? '◆' : '',
         clave === actual ? '✓' : '',
       ].filter(Boolean).join(' ')
       return {
@@ -2489,12 +2472,8 @@ export class App {
     if (ov.type === 'models' && (ev.name === 'f' || ev.text === 'f')) {
       return this.modeloFavToggle(items[ov.index])
     }
-    // in the model picker: d marks it as the default for the new chats
-    if (ov.type === 'models' && (ev.name === 'd' || ev.text === 'd')) {
-      return this.modeloDefToggle(items[ov.index])
-    }
-    // several defaults: a new chat asks which one to use
-    if (ov.type === 'default-models' && ev.name === 'enter') {
+    // the favorites of a new chat: ⏎ chooses that model
+    if (ov.type === 'fav-models' && ev.name === 'enter') {
       const item = items[ov.index]
       if (item?.modelo) this.elegirModelo(item.modelo)
       this.store.closeOverlay()

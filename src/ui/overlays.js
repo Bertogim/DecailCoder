@@ -44,14 +44,14 @@ function hintOf(overlay) {
   if (overlay.type === 'workspaces') return ' ↑↓ move   ⏎ switch   r rename   c color   p path   x close   esc exit '
   if (overlay.type === 'msg-actions') return ' ↑↓ move   ⏎ apply   esc cancel '
   if (overlay.type === 'connect-actions') return ' ↑↓ move   ⏎ choose   esc cancel '
+  if (overlay.type === 'fav-models') return ' ↑↓ move   ⏎ choose   esc keep the current one '
   if (overlay.type === 'agents') return ' ↑↓ move   ⏎ choose   esc close '
   if (overlay.type === 'connect') return ' ↑↓ move   ⏎ connect   d disconnect   esc close '
   if (overlay.type === 'models') {
     // buscando: lo que se puede hacer es elegir o limpiar la búsqueda
     if (String(overlay.query?.value || '')) return ' ↑↓ move   ⏎ choose   esc clear the search '
-    return ' ↑↓ move   ⏎ unfold / choose   f fav   d def   esc close '
+    return ' ↑↓ move   ⏎ unfold / choose   f fav   esc close '
   }
-  if (overlay.type === 'default-models') return ' ↑↓ move   ⏎ choose   esc keep the current one '
   return ' ↑↓ move   ⏎ select   esc close '
 }
 
@@ -220,7 +220,7 @@ export function renderOverlay(screen, t, overlay, width, height) {
                     ? 'connect a provider'
                     : overlay.type === 'connect-actions'
                       ? 'this provider'
-                      : overlay.type === 'default-models'
+                      : overlay.type === 'fav-models'
                       ? overlay.title || 'which model'
                       : overlay.title || 'picker'
 

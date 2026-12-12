@@ -24,8 +24,6 @@ export function prefsVacios() {
     favorites: [],
     // the most recent ones, most recent first (5 at most)
     recents: [],
-    // the default ones: a new chat with several asks which one to use
-    defaults: [],
   }
 }
 

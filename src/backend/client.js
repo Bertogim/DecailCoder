@@ -27,10 +27,19 @@ import { reviveStore, LineCodec } from './protocol.js'
 
 /** Store methods that MUTATE data: applied locally and forwarded */
 const STORE_DATA_METHODS = new Set([
-  'setTheme', 'setAgent', 'setModel', 'activate', 'activateChat', 'cycle', 'cycleWorkspace',
+  'setTheme', 'setAgent', 'activate', 'activateChat', 'cycle', 'cycleWorkspace',
   'ensureWorkspace', 'renameWorkspace', 'setWorkspaceColor', 'deleteWorkspace',
   'setWorkspacePath', 'newChat', 'closeChat', 'forkChat',
 ])
+/**
+ * Methods that travel as PROPERTIES (the 'set' route), not as a method call:
+ * setModel writes provider + model + the model of the active chat, and the
+ * 'set' route is the one EVERY daemon understands. If it went as a method
+ * call, a daemon that does not know it yet would refuse it, and the snapshot
+ * of the next event (a setStatus, for instance) would bring the model back to
+ * decail-1: that is the "elegido y revertido" of before.
+ */
+const STORE_PROP_METHODS = new Set(['setModel'])
 /** Store properties that MUTATE data (the rest are view state: they stay) */
 const STORE_DATA_PROPS = new Set(['provider', 'model', 'activeWorkspace', 'activeId'])
 /** Chat methods that mutate data */
@@ -262,6 +271,21 @@ export class BackendClient {
     this._storeProxy = new Proxy(this._mirror, {
       get(t, prop) {
         if (typeof prop === 'symbol') return Reflect.get(t, prop)
+        if (STORE_PROP_METHODS.has(prop)) {
+          return (...args) => {
+            // optimistic: locally right away, the daemon confirms with a snapshot
+            const out = t[prop](...args)
+            const [provider, id] = args
+            if (provider !== undefined) self.setCall(['store', 'provider'], provider)
+            if (id !== undefined) {
+              self.setCall(['store', 'model'], id)
+              // the active chat too: its header says which model answers
+              const chat = t.active
+              if (chat) self.setCall(['chat', chat.id, 'model'], id)
+            }
+            return self._wrap(out)
+          }
+        }
         if (STORE_DATA_METHODS.has(prop)) {
           return (...args) => {
             // optimistic: locally right away, the daemon confirms with a snapshot

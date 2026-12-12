@@ -27,7 +27,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 
 - [x] 13. Menú de models: los 5 más recientes ("recent") desplegados, y favoritos antes, también desplegados (grupos ★ favorites y recent arriba del todo, los dos abiertos por defecto; `f` marca/desmarca y se guarda en prefs.json de la carpeta de datos)
 - [x] 14. Path: al seleccionar el texto se pone negro, y debería autocompletar mientras escribes (el valor se pinta con el color normal en vez del de la selección, que sobre fondo normal se veía negro; y al escribir, la lista de abajo se pone en la última carpeta existente con la que coincide marcada)
-- [x] 15. Modelo por defecto (o varios: en cada chat nuevo te hace elegir entre ellos) (`d` en el picker marca ◆ el modelo por defecto; con uno se aplica solo al abrir chat y queda dicho; con varios, el chat nuevo pregunta cuál)
+- [x] 15. Modelo por defecto QUITADO → los favoritos aparecen en el chat nuevo (cada chat nuevo abre el selector con tus favoritos para elegir con cuál se responde; esc se queda con el que había)
 
 ## Selección de modelos
 

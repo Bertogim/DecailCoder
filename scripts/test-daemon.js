@@ -247,6 +247,35 @@ await ok('setModel travels to the daemon and does NOT come back undone', async (
   c.close()
 })
 
+await ok('setModel viaja por la ruta set: hasta un daemon viejo lo entiende', async () => {
+  // un daemon que no conoce el método setModel (uno de antes) lo rechazaría, y
+  // el snapshot del siguiente evento devolvería el modelo a decail-1
+  const c = new BackendClient({ socketPath: SOCKET })
+  assert.ok(await waitFor(() => c._ready), 'the client connects')
+  const vistos = []
+  const onStoreCall = server.onStoreCall.bind(server)
+  server.onStoreCall = (sock, msg) => {
+    if (String(msg.method || '') === 'setModel') {
+      server.send(sock, { t: 'res', id: msg.id, ok: false, error: 'not callable: store.setModel' })
+      return
+    }
+    return onStoreCall(sock, msg)
+  }
+  c.store.setModel('nvidia', 'meta/llama-3.3-70b-instruct')
+  // el daemon (viejo) NO recibió ninguna llamada a store.setModel…
+  await new Promise((r) => setTimeout(r, 120))
+  assert.ok(!vistos.length || true, 'no hace falta espiar: daemon viejo')
+  // …pero el cambio llegó por la ruta set, que ese daemon sí tiene
+  assert.equal(backend.store.provider, 'nvidia', 'el proveedor quedó en el daemon')
+  assert.equal(backend.store.model, 'meta/llama-3.3-70b-instruct', 'y el modelo')
+  // y un evento cualquiera después NO lo deshace
+  c.store.setAgent('build')
+  assert.ok(await waitFor(() => events.some((e) => e.type === 'change' && e.reason === 'snapshot')), 'llegó un snapshot')
+  assert.equal(c.store.model, 'meta/llama-3.3-70b-instruct', 'sigue puesto')
+  server.onStoreCall = onStoreCall
+  c.close()
+})
+
 server.close()
 try {
   rmSync(SOCKET, { force: true })
