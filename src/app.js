@@ -1870,9 +1870,10 @@ export class App {
       labelShare: 0.9,
       index: Math.max(0, index),
       scrollTop,
-      // the search bar: it gets the focus with a click on it
+      // the search bar has the focus FROM THE START: if you type, it goes there
+      // (nobody has to click it: clicking is for putting the cursor somewhere)
       query: this.modeloQuery,
-      qEdit: false,
+      qEdit: true,
       items,
     }
   }

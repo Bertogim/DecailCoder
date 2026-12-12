@@ -53,7 +53,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 ## Búsqueda en /models y /cd
 
 - [x] 22. /models tenga arriba una barra de búsqueda como en /cd; al escribir no se ponga el texto negro (ARREGLALO EN AMBOS) (barra `search:` arriba del árbol, clicable para escribir; el texto va en el color normal en las dos barras —la de /cd ya estaba arreglada— y el cursor de bloque no tapa el placeholder)
-- [ ] 23. No haya que hacer clic en la búsqueda: si escribes, se busca ahí
+- [x] 23. No haya que hacer clic en la búsqueda: si escribes, se busca ahí (la barra arranca con el foco: lo que tecleas filtra sin clicarla; el clic solo sirve para mover el cursor dentro)
 - [ ] 24. Al elegir un modelo, se limpie la búsqueda obviamente
 
 ## Input de ruta en /cd

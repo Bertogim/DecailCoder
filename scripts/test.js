@@ -2885,6 +2885,26 @@ await okAsync('/models has a search bar at the top (click it and type)', async (
   app.destroy()
 })
 
+await okAsync('you do not have to click the search: if you type, it goes there', async () => {
+  savePrefs(prefsVacios())
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.detectModels()
+  await type(app, '\x04')
+  // sin clicar en ninguna parte: a escribir
+  await type(app, 'meta')
+  const ov = app.store.overlay
+  assert.equal(ov.query.value, 'meta', 'lo escrito fue a la búsqueda')
+  assert.deepEqual(ov.items.map((i) => i.id), ['meta/llama-3.3-70b-instruct'], 'y la lista se filtro')
+  await type(app, '\x1b[B\r') // abajo y enter: se elige el encontrado
+  assert.equal(app.store.model, 'meta/llama-3.3-70b-instruct')
+  assert.equal(app.store.overlay, null)
+  forgetApiKey('nvidia')
+  app.destroy()
+})
+
 await okAsync('an invalid key is not saved', async () => {
   apiFail = true
   try {
