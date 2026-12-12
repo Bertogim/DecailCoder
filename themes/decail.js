@@ -132,6 +132,15 @@ export default {
     border: '#1b2130',
     lang: '#4f8ef7',
   },
+  // syntax colors inside a code block (see src/ui/highlight.js)
+  codeSyntax: {
+    keyword: '#c792ea', // morado: const, def, if...
+    string: '#a5e075',  // verde: "una cadena"
+    comment: '#5b6478', // apagado: un comentario
+    number: '#f78c6c',  // naranja: 42, 0x1f
+    fn: '#82aaff',      // azul: unaLlamada(
+    punct: '#7ee0b8',   // verde agua: {} [] =>
+  },
 
   // --- status line (above the input) -------------------------------------
   status: {
@@ -209,9 +218,9 @@ export default {
 
   // message selection bar
   selection: {
-    bg: '#161c28',
-    fg: '#e6ecf7',
-    border: '#4f8ef7',
+    bg: '#3a4a6b',
+    fg: '#f2f5fb',
+    border: '#6fa8ff',
   },
 
   // --- configurable glyphs -----------------------------------------------

@@ -188,6 +188,51 @@ ok('horizontal rules and indented code blocks', () => {
     assert.ok(texto.some((l) => l.includes('const x = 1')), `the code is there: ${texto.join('|')}`)
     assert.ok(texto.some((l) => l.includes('╭')), 'in its box')
   })
+  ok('headings by level: each one with its color, the 1st the one that stands out', () => {
+    const filas = mdBlocks('# uno\n## dos\n### tres\n#### cuatro\n##### cinco\n###### seis', t, 60, { fg: '#ffffff' })
+    const colores = filas.filter((f) => f.length > 1).map((f) => f[1][1].fg)
+    assert.equal(colores.length, 6, 'six headings')
+    assert.equal(colores[0], t.msgAssistant.title, 'h1 with the color of the title')
+    assert.equal(colores[5], t.base.dim, 'h6, the smallest, dim')
+    assert.notEqual(colores[0], colores[5], 'each level matters less')
+  })
+  ok('the code box is aligned: top, body and bottom measure the same', () => {
+    const filas = mdBlocks('```js\nconst x = 1\n```', t, 50, { fg: '#fff' })
+    const anchos = filas.map((f) => f.reduce((a, [x]) => a + strWidth(x), 0)).filter((w) => w > 0)
+    assert.ok(anchos.length >= 3, 'top, body and bottom')
+    assert.ok(anchos.every((w) => w === anchos[0]), `all the same width: ${anchos.join(', ')}`)
+    // y con colores de sintaxis, del tema
+    const cuerpo = filas.find((f) => f.some(([x]) => x === 'const'))
+    const clave = cuerpo.find(([x]) => x === 'const')
+    assert.equal(clave[1].fg, t.codeSyntax.keyword, 'the keyword carries its color')
+    const numero = cuerpo.find(([x]) => x === '1')
+    assert.equal(numero?.[1]?.fg, t.codeSyntax.number, 'and the number, the its own')
+  })
+  ok('tables: header, separator and rows, with alignment', () => {
+    const filas = mdBlocks('| A | B | C |\n| :-- | :-: | --: |\n| 1 | 2 | 3 |', t, 60, { fg: '#fff' })
+    const texto = filas.map((f) => f.map(([x]) => x).join(''))
+    assert.ok(texto[0].includes('A') && texto[0].includes('C'), 'the header is there')
+    assert.match(texto[1], /─{3,}/, 'with its separator')
+    assert.ok(texto[2].includes('1'), 'and the rows')
+    const derecha = texto[2].indexOf('3') > texto[2].indexOf('1')
+    assert.ok(derecha, `the last column goes to the right: ${JSON.stringify(texto[2])}`)
+  })
+  ok('nested quotes: each > is a level', () => {
+    const filas = mdBlocks('> una\n>\n> > anidada', t, 60, { fg: '#fff' })
+    const texto = filas.map((f) => f.map(([x]) => x).join(''))
+    assert.ok(texto[0].startsWith('▌'), 'the simple one with its bar')
+    const anidada = texto.find((l) => l.includes('anidada'))
+    assert.ok(anidada.trim().startsWith('▌▌'), `and the nested one with two: ${JSON.stringify(anidada)}`)
+  })
+  ok('a link with a title shows it', () => {
+    const segs = mdInline('[texto](https://ejemplo.com "El título")', t, { fg: '#fff' })
+    assert.deepEqual(segs.map(([x]) => x), ['texto', ' (https://ejemplo.com "El título")'])
+    assert.ok(segs[0][1].underline, 'the text is underlined')
+  })
+  ok('the selection of the mouse is bright', () => {
+    const brillo = (hex) => parseInt(hex.slice(1, 3), 16) + parseInt(hex.slice(3, 5), 16) + parseInt(hex.slice(5, 7), 16)
+    assert.ok(brillo(t.selection.bg) > 150, `bright enough: ${t.selection.bg}`)
+  })
 }
 
 console.log('\ncore: editor')

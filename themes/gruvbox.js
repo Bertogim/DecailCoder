@@ -22,6 +22,8 @@ export default {
   toolOutput: { fg: '#a89984', bg: '#1d2021', border: '#3c3836' },
   diff: { add: '#b8bb26', addBg: '#2b3226', del: '#fb4934', delBg: '#3a2622', meta: '#928374', hunk: '#83a598' },
   code: { fg: '#ebdbb2', bg: '#1d2021', border: '#3c3836', lang: '#fabd2f' },
+  // syntax colors inside a code block (see src/ui/highlight.js)
+  codeSyntax: { keyword: '#fb4934', string: '#b8bb26', comment: '#7c6f64', number: '#d3869b', fn: '#fabd2f', punct: '#83a598' },
   status: { bg: '#282828', fg: '#d3869b', accent: '#83a598', ok: '#b8bb26', warn: '#fabd2f', err: '#fb4934', spinner: '#83a598' },
   input: { border: '#3c3836', borderFocus: '#fabd2f', bg: '#1d2021', fg: '#fbf1c7', placeholder: '#7c6f64', cursor: '#fabd2f', prefix: '#83a598' },
   actions: { bg: '#282828' },
@@ -30,5 +32,5 @@ export default {
   buttonToggle: { onBg: '#b8bb26', onFg: '#282828', offBg: '#3c3836', offFg: '#928374' },
   footer: { bg: '#1d2021', fg: '#928374', key: '#bdae93', keyBg: '#3c3836', highlight: '#fabd2f' },
   palette: { bg: '#1d2021', border: '#3c3836', title: '#83a598', item: '#ebdbb2', itemDim: '#928374', selected: '#282828', selectedBg: '#fabd2f', match: '#fe8019', shortcut: '#928374' },
-  selection: { bg: '#32302f', fg: '#fbf1c7', border: '#83a598' },
+  selection: { bg: '#4a433d', fg: '#ffffff', border: '#a3d4c0' },
 }

@@ -1,6 +1,7 @@
 // ---------------------------------------------------------------------------
 // messages.js — renders the history of a chat
-//   · light markdown (bold, code, lists, quotes, ``` blocks)
+//   · markdown (bold, code, lists, nested quotes, tables, ``` blocks with
+//     syntax colors, headings by level...)
 //   · user messages in a rounded box
 //   · tool calls and diff
 //   · scroll and side bar
@@ -9,6 +10,7 @@
 import { wrapWords, truncate, strWidth, padRight, sliceByWidth } from '../core/text.js'
 import { BOX, mixHex, lighten, buttonMood } from '../core/ansi.js'
 import { fmtTime } from '../state/chat.js'
+import { highlightLine } from './highlight.js'
 
 /** Segment: [text, style] */
 const S = (text, style) => [text, style]
@@ -19,8 +21,13 @@ const S = (text, style) => [text, style]
 
 const INLINE_RE = /(\*\*\*[^*\n]+\*\*\*|\*\*[^*\n]+\*\*|__[^_\n]+__|\*[^*\n]+\*|_[^_\n]+_|`[^`\n]+`|~~[^~\n]+~~|!?\[[^\]\n]*\]\([^)\n]+\)|<(?:https?|ftp):\/\/[^>\s]+>)/g
 
-/** The url dim, after a link or an image */
-const urlSuffix = (t, baseStyle, url) => [S(` (${url})`, { ...baseStyle, fg: t.msgTool.meta })]
+/** The url dim, after a link or an image (with its title, if it has one) */
+const urlSuffix = (t, baseStyle, url, titulo) => {
+  const limpio = String(url || '').trim()
+  const titu = String(titulo || '').trim()
+  const texto = titu ? ` (${limpio} "${titu}")` : ` (${limpio})`
+  return [S(texto, { ...baseStyle, fg: t.msgTool.meta })]
+}
 
 /** Converts text with inline markdown into styled segments */
 export function mdInline(text, t, baseStyle, extra = {}) {
@@ -44,17 +51,18 @@ export function mdInline(text, t, baseStyle, extra = {}) {
     const inner = tok.slice(triple ? 3 : doble ? 2 : 1, triple ? -3 : doble ? -2 : -1)
     if (tok[0] === '`') out.push(S(inner, code))
     else if (tok.startsWith('~~')) out.push(S(inner, strike))
-    // ![alt](url): an image is its alt text, with the url dim after it
+    // ![alt](url "title"): an image is its alt text, with the url and the
+    // title of it dim after (in a terminal they are read)
     else if (tok.startsWith('![')) {
-      const mm = /^!\[([^\]]*)\]\(([^)\n]+)\)$/.exec(tok)
+      const mm = /^!\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)$/.exec(tok)
       out.push(S(mm[1] || 'image', em))
-      out.push(...urlSuffix(t, baseStyle, mm[2]))
+      out.push(...urlSuffix(t, baseStyle, mm[2], mm[3]))
     }
-    // [text](url): underlined text + the url dim (in a terminal it is read)
+    // [text](url "title"): underlined text + the url (and the title) dim
     else if (tok[0] === '[') {
-      const mm = /^\[([^\]]*)\]\(([^)\n]+)\)$/.exec(tok)
+      const mm = /^\[([^\]]*)\]\(([^)\s]+)(?:\s+"([^"]*)")?\)$/.exec(tok)
       out.push(S(mm[1] || mm[2], link))
-      out.push(...urlSuffix(t, baseStyle, mm[2]))
+      out.push(...urlSuffix(t, baseStyle, mm[2], mm[3]))
     }
     // <https://…>: an autolink, underlined
     else if (tok[0] === '<') out.push(S(tok.slice(1, -1), link))
@@ -72,6 +80,49 @@ export function mdInline(text, t, baseStyle, extra = {}) {
 // ---------------------------------------------------------------------------
 // Markdown blocks -> lines of segments
 // ---------------------------------------------------------------------------
+
+/** The rows of a code box: the top, the body (with syntax colors) and the
+ * bottom. The three measure the SAME: the top used to come up two characters
+ * short and the box was crooked. */
+function cajaCodigo(body, t, width, lang, indent) {
+  const pad = ' '.repeat(indent)
+  const inner = Math.max(4, width - indent - 4)
+  const caption = lang ? ` ${lang} ` : ' code '
+  // between the corners there is 1 + inner + 1: exactly what the body rows use
+  const relleno = Math.max(0, inner + 2 - strWidth(caption))
+  const borde = { ...t.code.bg ? { bg: t.code.bg } : {}, fg: t.code.border }
+  const out = [[S(pad + BOX.rounded.tl + caption + BOX.rounded.h.repeat(relleno) + BOX.rounded.tr, borde)]]
+  for (const codeLine of body) {
+    const segs = [S(pad, { bg: t.code.bg }), S(BOX.rounded.v, borde), S(' ', { bg: t.code.bg })]
+    let usado = 0
+    for (const [txt, st] of highlightLine(codeLine, lang, t)) {
+      const trozo = truncate(txt, Math.max(0, inner - usado))
+      if (!trozo) continue
+      segs.push(S(trozo, { ...st, fg: st.fg || t.code.fg }))
+      usado += strWidth(trozo)
+      if (usado >= inner) break
+    }
+    if (usado < inner) segs.push(S(' '.repeat(inner - usado), { bg: t.code.bg }))
+    segs.push(S(' ', { bg: t.code.bg }), S(BOX.rounded.v, borde))
+    out.push(segs)
+  }
+  out.push([S(pad + BOX.rounded.bl + BOX.rounded.h.repeat(inner + 2) + BOX.rounded.br, borde)])
+  return out
+}
+
+/** The color of a heading BY LEVEL: h1 is the one that stands out the most and
+ * each level down matters less (all colors from the theme) */
+function colorNivel(t, lvl) {
+  const colores = [
+    t.msgAssistant.title, // h1
+    t.msgAssistant.title, // h2
+    t.msgAssistant.strong, // h3
+    t.msgAssistant.em,    // h4
+    t.info.accent,        // h5
+    t.base.dim,           // h6: the smallest
+  ]
+  return colores[Math.min(Math.max(0, lvl - 1), colores.length - 1)]
+}
 
 /**
  * Converts a (multi-line) text into wrapped lines of segments.
@@ -98,31 +149,17 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
       i++
       while (i < src.length && !/^\s*```/.test(src[i])) body.push(src[i++])
       i++ // cierra
-
-      const inner = Math.max(4, width - indent - 4)
-      const caption = lang ? ` ${lang} ` : ' code '
-      const top = BOX.rounded.tl + caption + BOX.rounded.h.repeat(Math.max(0, inner - strWidth(caption))) + BOX.rounded.tr
-      lines.push([S(pad + top, { ...baseStyle, fg: t.code.border })])
-      for (const codeLine of body) {
-        const clipped = truncate(codeLine, inner - 2)
-        lines.push([
-          S(pad, baseStyle),
-          S(BOX.rounded.v, { ...baseStyle, fg: t.code.border }),
-          S(' ' + padRight(clipped, inner) + ' ', { ...baseStyle, fg: t.code.fg, bg: t.code.bg }),
-          S(BOX.rounded.v, { ...baseStyle, fg: t.code.border }),
-        ])
-      }
-      lines.push([S(pad + BOX.rounded.bl + BOX.rounded.h.repeat(inner + 2) + BOX.rounded.br, { ...baseStyle, fg: t.code.border })])
+      lines.push(...cajaCodigo(body, t, width, lang, indent))
       lines.push([])
       continue
     }
 
-    // --- cabecera --------------------------------------------------------
+    // --- cabecera: cada nivel con su color, el 1 el que más destaca --------
     const h = /^(#{1,6})\s+(.*)$/.exec(raw)
     if (h) {
       const lvl = h[1].length
       const content = h[2]
-      const style = { ...baseStyle, bold: true, fg: lvl <= 2 ? t.msgAssistant.title : t.msgAssistant.strong }
+      const style = { ...baseStyle, bold: true, fg: colorNivel(t, lvl) }
       const prefix = lvl <= 2 ? '' : '  '.repeat(lvl - 3)
       lines.push(...mdInlineWrapped(content, t, width, style, indent + prefix.length))
       lines.push([])
@@ -130,13 +167,17 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
       continue
     }
 
-    // --- cita ------------------------------------------------------------
-    if (/^\s*>\s?/.test(raw)) {
-      const content = raw.replace(/^\s*>\s?/, '')
-      const style = { ...baseStyle, fg: t.base.dim, italic: true }
-      const bar = indent // the bar goes right after the block indent
-      for (const l of mdInlineWrapped(content, t, width, style, bar)) {
-        l.splice(1, 0, S('▌ ', { fg: t.msgAssistant.bar }))
+    // --- cita (anidable: > > una cita dentro de otra) ---------------------
+    if (/^\s*>/.test(raw)) {
+      // cuántos > lleva la línea: cada uno es un nivel de sangrado
+      const niveles = /^(\s*(?:>\s*)+)/.exec(raw)[1].split('>').length - 1
+      const content = raw.replace(/^\s*(?:>\s*)+/, '')
+      const estilo = { ...baseStyle, fg: t.base.dim, italic: true }
+      // una barra por nivel, para que la anidación se vea
+      const barras = '▌'.repeat(Math.max(1, niveles))
+      const sangra = indent + niveles - 1
+      for (const l of mdInlineWrapped(content, t, width - niveles + 1, estilo, sangra)) {
+        l.splice(1, 0, S(barras + ' ', { fg: t.msgAssistant.bar }))
         lines.push(l)
       }
       i++
@@ -147,16 +188,17 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
     const li = /^(\s*)([-*+])\s+(.*)$/.exec(raw)
     const ol = /^(\s*)(\d+)[.)]\s+(.*)$/.exec(raw)
     if (li || ol) {
-      // - [ ] / - [x]: a task list shows its box
+      // - [ ] / - [x]: a task list: the BOX is the marker (no bullet as well)
       const task = li ? /^\[([ xX])\]\s+(.*)$/.exec(li[3]) : null
-      const cajaTxt = task ? (task[1].toLowerCase() === 'x' ? '☑' : '☐') + ' ' : ''
-      const marker = li
-        ? t.glyphs.bullet + ' '
-        : ol[2] + '. '
+      const marker = task
+        ? (task[1].toLowerCase() === 'x' ? '☑' : '☐') + ' '
+        : li
+          ? t.glyphs.bullet + ' '
+          : ol[2] + '. '
       const content = task ? task[2] : li ? li[3] : ol[3]
       // the indent of the nesting: the marker goes where the text would go
       const sangre = li ? li[1] : ol[1] || ''
-      const hang = sangre.length + strWidth(marker) + strWidth(cajaTxt)
+      const hang = sangre.length + strWidth(marker)
       // a deeper-indented line that is not a new block continues the item
       const sigue = (linea) =>
         /^\s{2,}\S/.test(linea) &&
@@ -174,7 +216,7 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
         const segs = [
           S(pad, baseStyle),
           S(sangre, baseStyle),
-          S(k === 0 ? cajaTxt + marker : ' '.repeat(hang), { ...baseStyle, fg: t.msgAssistant.title }),
+          S(k === 0 ? marker : ' '.repeat(hang), { ...baseStyle, fg: t.msgAssistant.title }),
         ]
         for (const [txt, st] of mdInline(wrapped[k], t, baseStyle)) segs.push(S(txt, st))
         lines.push(segs)
@@ -196,32 +238,65 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
         cuerpo.push(src[i].slice(4))
         i++
       }
-      const inner = Math.max(4, width - indent - 4)
-      const top = BOX.rounded.tl + ' code ' + BOX.rounded.h.repeat(Math.max(0, inner - 6)) + BOX.rounded.tr
-      lines.push([S(pad + top, { ...baseStyle, fg: t.code.border })])
-      for (const l of cuerpo) {
-        lines.push([
-          S(pad, baseStyle),
-          S(BOX.rounded.v, { ...baseStyle, fg: t.code.border }),
-          S(' ' + padRight(truncate(l, inner - 2), inner) + ' ', { ...baseStyle, fg: t.code.fg, bg: t.code.bg }),
-          S(BOX.rounded.v, { ...baseStyle, fg: t.code.border }),
-        ])
-      }
-      lines.push([S(pad + BOX.rounded.bl + BOX.rounded.h.repeat(inner + 2) + BOX.rounded.br, { ...baseStyle, fg: t.code.border })])
+      // la misma caja que los bloques ``` (misma medida, mismos colores)
+      lines.push(...cajaCodigo(cuerpo, t, width, '', indent))
       lines.push([])
       continue
     }
 
-    // --- simple table | a | b | --------------------------------------------
-    if (raw.includes('|') && raw.trim().startsWith('|')) {
-      const cells = raw.split('|').map((c) => c.trim()).filter(Boolean)
-      const style = { ...baseStyle, fg: t.toolOutput.fg }
-      const segs = [S(pad, baseStyle)]
-      cells.forEach((c, idx) => {
-        segs.push(S((idx ? ' ' : '') + truncate(c, Math.floor((width - indent) / cells.length)), style))
+    // --- tabla: cabecera, alineación (:---  ---:  :---:) y filas ------------
+    // una tabla empieza por una fila con | y sigue de una de separación (-|-)
+    const celdas = (linea) => {
+      let l = linea.trim()
+      if (l.startsWith('|')) l = l.slice(1)
+      if (l.endsWith('|')) l = l.slice(0, -1)
+      return l.split('|').map((c) => c.trim())
+    }
+    const esFilaTabla = (linea) => linea.includes('|') && linea.trim().startsWith('|') && linea.trim().endsWith('|')
+    if (esFilaTabla(raw) && esFilaTabla(src[i + 1] || '') && /^[\s|:-]+$/.test(src[i + 1] || '') && /-/.test(src[i + 1] || '')) {
+      const cabeza = celdas(raw)
+      const alin = celdas(src[i + 1]).map((c) => {
+        const izq = c.startsWith(':')
+        const der = c.endsWith(':')
+        return izq && der ? 'centro' : der ? 'derecha' : 'izquierda'
       })
-      lines.push(segs)
-      i++
+      i += 2
+      const filas = []
+      while (i < src.length && esFilaTabla(src[i])) filas.push(celdas(src[i++]))
+      // el ancho de cada columna: lo que pide lo más largo (sin pasarse)
+      const ncol = Math.max(cabeza.length, ...filas.map((f) => f.length))
+      const anchos = []
+      for (let c = 0; c < ncol; c++) {
+        const largo = Math.max(
+          strWidth(cabeza[c] || ''),
+          ...filas.map((f) => strWidth(f[c] || '')),
+        )
+        anchos.push(Math.min(largo, Math.max(4, Math.floor((width - indent - (ncol + 1)) / ncol))))
+      }
+      const pintaFila = (celdas, estilo) => {
+        const segs = [S(pad, estilo)]
+        let x = 0
+        for (let c = 0; c < ncol; c++) {
+          const texto = celdas[c] || ''
+          const w = anchos[c]
+          const corte = truncate(texto, w)
+          const hueco = w - strWidth(corte)
+          const izq = alin[c] === 'derecha' ? hueco : alin[c] === 'centro' ? Math.floor(hueco / 2) : 0
+          const resto = hueco - izq
+          if (x > 0) { segs.push(S(' ', estilo)); x++ }
+          segs.push(S(' '.repeat(izq) + corte + ' '.repeat(resto), estilo))
+          x += w
+        }
+        lines.push(segs)
+      }
+      const estiloCabeza = { ...baseStyle, bold: true, fg: t.msgAssistant.title }
+      const estiloFila = { ...baseStyle, fg: t.toolOutput.fg }
+      pintaFila(cabeza, estiloCabeza)
+      // la raya de separación, del ancho de la tabla
+      const total = anchos.reduce((a, w) => a + w, 0) + (ncol - 1)
+      lines.push([S(pad + '─'.repeat(Math.max(3, total)), { fg: t.msgTool.meta })])
+      for (const f of filas) pintaFila(f, estiloFila)
+      lines.push([])
       continue
     }
 
