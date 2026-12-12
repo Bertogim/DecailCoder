@@ -87,3 +87,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 
 - [x] 37. La barra de scroll prioriza snapear a mensajes, pero si en un segmento no hay borde no snapea, y sin exagerar (snap suave al borde de mensaje con una tolerancia de un tercio de la pantalla: si no hay borde cerca —un mensaje larguísimo— el scroll sigue fila a fila)
 - [x] 38. "la IA dice que no puede ver la imagen": los modelos OMNI y multimodal sí se detectan como visión (`nemotron-3-nano-omni-30b-a3b-reasoning`, `multimodal`, `llava`, `fuyu`…), y cuando el modelo NO ve no se le manda la imagen ni una nota pidiendo perdón: se le manda el texto limpio de marcadores y se avisa a ti al pegar
+
+## Nada de código ni tabla cortados
+
+- [x] 39. En código y tablas el texto de la IA nunca acaba en `…`: una línea de código que no cabe **envuelve** a la fila siguiente dentro de la caja (conservando los colores de sintaxis y la caja cuadrada), y una celda de tabla que no cabe envuelve también (un `<br>` de la celda es un salto de línea real)

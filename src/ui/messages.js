@@ -88,7 +88,8 @@ export function mdInline(text, t, baseStyle, extra = {}) {
 
 /** The rows of a code box: the top, the body (with syntax colors) and the
  * bottom. The three measure the SAME: the top used to come up two characters
- * short and the box was crooked. */
+ * short and the box was crooked. A line of code that does not fit WRAPS: it is
+ * never cut with an ellipsis (the code has to be read whole). */
 function cajaCodigo(body, t, width, lang, indent) {
   const pad = ' '.repeat(indent)
   const inner = Math.max(4, width - indent - 4)
@@ -98,21 +99,44 @@ function cajaCodigo(body, t, width, lang, indent) {
   const borde = { ...t.code.bg ? { bg: t.code.bg } : {}, fg: t.code.border }
   const out = [[S(pad + BOX.rounded.tl + caption + BOX.rounded.h.repeat(relleno) + BOX.rounded.tr, borde)]]
   for (const codeLine of body) {
-    const segs = [S(pad, { bg: t.code.bg }), S(BOX.rounded.v, borde), S(' ', { bg: t.code.bg })]
-    let usado = 0
-    for (const [txt, st] of highlightLine(codeLine, lang, t)) {
-      const trozo = truncate(txt, Math.max(0, inner - usado))
-      if (!trozo) continue
-      segs.push(S(trozo, { ...st, fg: st.fg || t.code.fg }))
-      usado += strWidth(trozo)
-      if (usado >= inner) break
+    // cada línea cabe en 1..n filas de la caja, partida por columnas
+    for (const segsLinea of filasDeCodigo(codeLine, lang, t, inner)) {
+      const segs = [S(pad, { bg: t.code.bg }), S(BOX.rounded.v, borde), S(' ', { bg: t.code.bg })]
+      let usado = 0
+      for (const [txt, st] of segsLinea) {
+        segs.push(S(txt, { ...st, fg: st.fg || t.code.fg }))
+        usado += strWidth(txt)
+      }
+      if (usado < inner) segs.push(S(' '.repeat(inner - usado), { bg: t.code.bg }))
+      segs.push(S(' ', { bg: t.code.bg }), S(BOX.rounded.v, borde))
+      out.push(segs)
     }
-    if (usado < inner) segs.push(S(' '.repeat(inner - usado), { bg: t.code.bg }))
-    segs.push(S(' ', { bg: t.code.bg }), S(BOX.rounded.v, borde))
-    out.push(segs)
   }
   out.push([S(pad + BOX.rounded.bl + BOX.rounded.h.repeat(inner + 2) + BOX.rounded.br, borde)])
   return out
+}
+
+/** A line of code, resalted, partida en las filas de la caja (n rows of at
+ * most `inner` columns, never cut with …) */
+function filasDeCodigo(linea, lang, t, inner) {
+  const filas = []
+  let actual = []
+  let usado = 0
+  const cerrar = () => { filas.push(actual); actual = []; usado = 0 }
+  for (const [txt, estilo] of highlightLine(linea, lang, t)) {
+    let resto = txt
+    while (resto) {
+      const hueco = inner - usado
+      if (hueco <= 0) { cerrar(); continue }
+      const trozo = sliceByWidth(resto, hueco)
+      actual.push([trozo, estilo])
+      usado += strWidth(trozo)
+      resto = resto.slice(trozo.length)
+      if (usado >= inner) cerrar()
+    }
+  }
+  if (actual.length || !filas.length) filas.push(actual)
+  return filas
 }
 
 /** The color of a heading BY LEVEL: h1 is the one that stands out the most and
@@ -279,20 +303,35 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
         anchos.push(Math.min(largo, Math.max(4, Math.floor((width - indent - (ncol + 1)) / ncol))))
       }
       const pintaFila = (celdas, estilo) => {
-        const segs = [S(pad, estilo)]
-        let x = 0
+        // cada celda envuelve en las filas que necesite: nunca se corta con …
+        // (y un <br> de la celda es un salto de línea, como en el HTML)
+        const cols = []
         for (let c = 0; c < ncol; c++) {
-          const texto = celdas[c] || ''
-          const w = anchos[c]
-          const corte = truncate(texto, w)
-          const hueco = w - strWidth(corte)
-          const izq = alin[c] === 'derecha' ? hueco : alin[c] === 'centro' ? Math.floor(hueco / 2) : 0
-          const resto = hueco - izq
-          if (x > 0) { segs.push(S(' ', estilo)); x++ }
-          segs.push(S(' '.repeat(izq) + corte + ' '.repeat(resto), estilo))
-          x += w
+          const texto = String(celdas[c] || '')
+          const piezas = texto.split(/<br\s*\/?>/i)
+          const lineas = []
+          for (const pieza of piezas) {
+            const partida = wrapWords(pieza, anchos[c])
+            if (partida.length) lineas.push(...partida)
+            else if (pieza === '' && piezas.length > 1) lineas.push('')
+          }
+          cols.push(lineas.length ? lineas : [''])
         }
-        lines.push(segs)
+        const altura = Math.max(...cols.map((l) => l.length))
+        for (let fila = 0; fila < altura; fila++) {
+          const segs = [S(pad, estilo)]
+          let x = 0
+          for (let c = 0; c < ncol; c++) {
+            const linea = cols[c][fila] ?? ''
+            const w = anchos[c]
+            const hueco = w - strWidth(linea)
+            const izq = alin[c] === 'derecha' ? hueco : alin[c] === 'centro' ? Math.floor(hueco / 2) : 0
+            if (x > 0) { segs.push(S(' ', estilo)); x++ }
+            segs.push(S(' '.repeat(izq) + linea + ' '.repeat(hueco - izq), estilo))
+            x += w
+          }
+          lines.push(segs)
+        }
       }
       const estiloCabeza = { ...baseStyle, bold: true, fg: t.msgAssistant.title }
       const estiloFila = { ...baseStyle, fg: t.toolOutput.fg }

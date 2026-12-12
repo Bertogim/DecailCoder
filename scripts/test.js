@@ -233,6 +233,31 @@ ok('horizontal rules and indented code blocks', () => {
     const brillo = (hex) => parseInt(hex.slice(1, 3), 16) + parseInt(hex.slice(3, 5), 16) + parseInt(hex.slice(5, 7), 16)
     assert.ok(brillo(t.selection.bg) > 150, `bright enough: ${t.selection.bg}`)
   })
+  ok('a line of code that does not fit WRAPS: never cut with …', () => {
+    const larga = 'x'.repeat(120)
+    const filas = mdBlocks('```\n' + larga + '\n```', t, 40, { fg: '#fff' })
+    const texto = filas.map((f) => f.map(([x]) => x).join(''))
+    assert.ok(!texto.join('').includes('…'), 'sin elipse')
+    // la línea entera está, repartida en las filas de la caja
+    const equis = (texto.join('').match(/x/g) || []).length
+    assert.equal(equis, larga.length, 'la línea completa, sin perder nada')
+    // y la caja sigue cuadrada: todas las filas miden lo mismo
+    const anchos = filas.map((f) => f.reduce((a, [x]) => a + strWidth(x), 0)).filter((w) => w > 0)
+    assert.ok(anchos.every((w) => w === anchos[0]), `alineada: ${anchos.join(',')}`)
+  })
+  ok('a cell that does not fit WRAPS too (and a <br> is a line break)', () => {
+    const filas = mdBlocks('| A | B |\n| - | - |\n| x | una celda larguísima que no cabe de ninguna manera en el ancho |', t, 40, { fg: '#fff' })
+    const texto = filas.map((f) => f.map(([x]) => x).join(''))
+    assert.ok(!texto.join('').includes('…'), 'sin elipse')
+    const junto = texto.join(' ').replace(/\s+/g, ' ')
+    assert.ok(junto.includes('una celda larguísima que no cabe de ninguna manera'), 'y el texto completo está')
+    // un <br> parte la celda en varias filas
+    const br = mdBlocks('| A |\n| - |\n| uno<br>dos<br>tres |', t, 40, { fg: '#fff' })
+      .map((f) => f.map(([x]) => x).join(''))
+    assert.ok(!br.join('').includes('<br>'), 'the <br> is not painted')
+    assert.ok(br.some((l) => l.includes('uno')) && br.some((l) => l.includes('dos')) && br.some((l) => l.includes('tres')),
+      'each piece on its own row')
+  })
 }
 
 console.log('\ncore: editor')
