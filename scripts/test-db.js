@@ -13,7 +13,7 @@ import {
 import { Db, Vault, SCHEMA, applyEvent } from '../src/backend/db.js'
 import { Backend } from '../src/backend/index.js'
 import { dataDir, dataPaths, APP_DIR } from '../src/state/paths.js'
-import { ensureConfig, configPath } from '../src/state/config.js'
+import { ensureConfig, configPath, backendSettings, setBackendSetting } from '../src/state/config.js'
 import { saveApiKey, apiKeyOf, forgetApiKey } from '../src/ai/providers.js'
 
 let passed = 0
@@ -278,6 +278,27 @@ await ok('persist:false leaves the session in RAM only', async () => {
 })
 
 console.log('\ndb: the placeholder of models and agents')
+
+await ok('backend settings logs: se guarda en config.json y se lee', () => {
+  const dir = carpeta()
+  enHome(dir)
+  // el placeholder ya trae la sección, apagada
+  assert.deepEqual(backendSettings(dir), { logs: false }, 'apagada de fábrica')
+  // node bin/deca.js backend settings logs true
+  assert.equal(setBackendSetting(dir, 'logs', true), true, 'se guarda')
+  assert.equal(backendSettings(dir).logs, true, 'y se lee otra vez')
+  assert.deepEqual(backendSettings(dir), { logs: true }, 'tal cual')
+  // lo que el usuario puso a mano sigue ahí: el setting se añade, no reemplaza
+  writeFileSync(configPath(dir), JSON.stringify({ mio: true, models: ['decail/decail-1'] }))
+  setBackendSetting(dir, 'logs', false)
+  const cfg = JSON.parse(readFileSync(configPath(dir), 'utf8'))
+  assert.equal(cfg.mio, true, 'lo de mano no se toca')
+  assert.deepEqual(cfg.models, ['decail/decail-1'], 'tampoco los modelos')
+  assert.equal(cfg.backend.logs, false, 'y el setting queda puesto')
+  // algo que no es booleano se guarda tal cual: el lector es el que decide
+  setBackendSetting(dir, 'logs', 'quiza')
+  assert.equal(backendSettings(dir).logs, false, 'lo no-true se lee como apagado')
+})
 
 await ok('config.json is written once and is never overwritten', () => {
   const dir = carpeta()

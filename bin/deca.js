@@ -8,6 +8,9 @@
 //   node bin/deca.js backend start       starts the background backend
 //   node bin/deca.js backend stop        stops it (the state dies with it)
 //   node bin/deca.js backend status      is it up? who answers?
+//   node bin/deca.js backend settings    shows the settings of the backend
+//   node bin/deca.js backend settings logs true|false
+//                                        raw audit of every message on disk
 //
 // `backend __serve__` is the hidden one: that is what the daemon runs.
 // ---------------------------------------------------------------------------
@@ -16,7 +19,15 @@ import { App } from '../src/app.js'
 import { Backend } from '../src/backend/index.js'
 import { BackendServer } from '../src/backend/server.js'
 import { BackendClient } from '../src/backend/client.js'
+import { rawLogDir } from '../src/backend/rawlog.js'
 import { daemonPaths, ensureDaemon, stopDaemon, statusDaemon } from '../src/backend/daemon.js'
+import { backendSettings, setBackendSetting } from '../src/state/config.js'
+
+/** The settings that can be changed today from the command line */
+const SETTINGS_READ = ['logs']
+
+/** What the raw audit says when it is turned on (and it goes already to work) */
+const rawAviso = () => `raw audit on — every request to the model will leave its files in ${rawLogDir()}`
 
 const args = process.argv.slice(2)
 
@@ -31,6 +42,7 @@ usage:
   node bin/deca.js backend start      start the background backend
   node bin/deca.js backend stop       stop the background backend
   node bin/deca.js backend status     is the backend up?
+  node bin/deca.js backend settings   settings of the backend (logs: raw audit)
 
 options:
   --theme=<name>     initial theme (decail, nord, dracula, gruvbox, light)
@@ -79,6 +91,36 @@ function runBackend(rest) {
     return
   }
 
+  if (what === 'settings') {
+    // the settings of the backend live in config.json: with nothing, they are
+    // read; with <setting> <value>, that one is saved and read again
+    const key = rest[1]
+    const value = rest[2]
+    if (!key) {
+      const set = backendSettings()
+      for (const [k, v] of Object.entries(set)) console.log(`${k} = ${v}`)
+      return
+    }
+    if (!SETTINGS_READ.includes(key)) {
+      console.error(`unknown setting: ${key} (today: ${SETTINGS_READ.join(', ')})`)
+      process.exit(1)
+    }
+    if (value === undefined) {
+      console.log(`${key} = ${backendSettings()[key]}`)
+      return
+    }
+    const on = /^(true|on|1|yes)$/i.test(value)
+    const off = /^(false|off|0|no)$/i.test(value)
+    if (!on && !off) {
+      console.error(`the value of ${key} is true or false`)
+      process.exit(1)
+    }
+    setBackendSetting(null, key, on)
+    console.log(`${key} = ${backendSettings()[key]}`)
+    console.log(on ? rawAviso() : 'raw audit off')
+    return
+  }
+
   if (what === '__serve__') {
     // the daemon itself, in the foreground: the frontend spawns it detached
     const backend = new Backend()
@@ -93,7 +135,7 @@ function runBackend(rest) {
     return
   }
 
-  console.log(`usage: node bin/deca.js backend start|stop|status`)
+  console.log(`usage: node bin/deca.js backend start|stop|status|settings`)
   process.exit(1)
 }
 

@@ -6,7 +6,7 @@
 import assert from 'node:assert/strict'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
-import { readFileSync, rmSync } from 'node:fs'
+import { readFileSync, existsSync, readdirSync, rmSync } from 'node:fs'
 import { App } from '../src/app.js'
 import { parseKeys } from '../src/core/keys.js'
 import { strWidth, truncate, wrapWords, wrapKeep } from '../src/core/text.js'
@@ -17,6 +17,7 @@ import { WORKSPACE_COLORS } from '../src/state/store.js'
 import { themeNames, themes } from '../themes/index.js'
 import { mdInline, mdBlocks } from '../src/ui/messages.js'
 import { savePrefs, prefsVacios } from '../src/state/prefs.js'
+import { setBackendSetting } from '../src/state/config.js'
 import { helpItems } from '../src/commands.js'
 import { apiKeyOf, forgetApiKey, setFetchImpl, saveApiKey, listModels, esModeloDeTexto } from '../src/ai/providers.js'
 import { styleToSgr } from '../src/core/ansi.js'
@@ -3265,6 +3266,76 @@ await okAsync('[Image N] paints as a chip and erases whole', async () => {
   setClipboardReader(null)
   setClipboardImageReader(null)
   app.destroy()
+})
+
+// ---------------------------------------------------------------------------
+// la auditoría raw del backend (backend settings logs true)
+// ---------------------------------------------------------------------------
+
+await okAsync('los logs raw dejan los ficheros de cada request, y nada si están off', async () => {
+  // un DECAIL_HOME y una carpeta de logs propios: los del usuario no se tocan
+  const home = process.env.DECAIL_HOME
+  const logDir = process.env.DECAIL_LOG_DIR
+  const dirLog = path.join(tmpdir(), `decail-test-logs-${process.pid}-a`)
+  const dirHome = path.join(tmpdir(), `decail-test-home-${process.pid}-b`)
+  rmSync(dirLog, { recursive: true, force: true })
+  rmSync(dirHome, { recursive: true, force: true })
+  process.env.DECAIL_HOME = dirHome
+  process.env.DECAIL_LOG_DIR = dirLog
+  apiExtra.push({ id: 'nvidia/nemotron-3.5-super-vl-120b-a12b', owned_by: 'nvidia' })
+  try {
+    forgetApiKey('nvidia')
+    saveApiKey('nvidia', 'nvapi-test-123')
+
+    // --- apagada: ni la carpeta se crea ----------------------------------
+    setBackendSetting(dirHome, 'logs', false)
+    let app = makeApp()
+    await app.start()
+    await app.detectModels()
+    await type(app, '/model nvidia/nemotron-3.5-super-vl-120b-a12b\r')
+    await type(app, 'hola sin logs\r')
+    assert.ok(await waitFor(() => !app.store.active.busy, 8000), 'the turn ends')
+    assert.equal(existsSync(dirLog), false, 'con los logs off no se escribe NADA')
+    app.destroy()
+
+    // --- encendida: cada request deja su rastro, como el proxy -----------
+    setBackendSetting(dirHome, 'logs', true)
+    app = makeApp()
+    await app.start()
+    await app.detectModels()
+    await type(app, '/model nvidia/nemotron-3.5-super-vl-120b-a12b\r')
+    await type(app, 'hola con logs\r')
+    assert.ok(await waitFor(() => !app.store.active.busy, 8000), 'the turn ends')
+    const files = readdirSync(dirLog).sort()
+    const baseOf = (f) => f.replace(/\.(json|txt)$/, '').replace(/-(original|raw-.*)$/, '')
+    const bases = [...new Set(files.map(baseOf))]
+    assert.equal(bases.length, 1, `una rastro por request, vi: ${JSON.stringify(files)}`)
+    const base = bases[0]
+    // el nombre es el del proxy: 2026-12-12T20-24-09-666Z-001
+    assert.match(base, /^\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-\d{3}$/, `así se llama: ${base}`)
+    assert.ok(files.includes(`${base}-original.json`), 'con su original.json')
+    assert.ok(files.includes(`${base}-raw-01.txt`), 'y su raw-01.txt')
+    assert.ok(files.includes(`${base}-raw-01.meta.json`), 'y su raw-01.meta.json')
+    // lo que se envió (las mismas claves que el proxy) y lo que volvió
+    const orig = JSON.parse(readFileSync(path.join(dirLog, `${base}-original.json`), 'utf8'))
+    assert.deepEqual(Object.keys(orig), ['model', 'stream', 'tools', 'messages'], 'el original lleva eso')
+    assert.equal(orig.model, 'nvidia/nemotron-3.5-super-vl-120b-a12b')
+    assert.equal(orig.messages.at(-1).content, 'hola con logs', 'con el último mensaje')
+    const raw = readFileSync(path.join(dirLog, `${base}-raw-01.txt`), 'utf8')
+    assert.equal(raw, 'Hola decail', `la respuesta en crudo: ${raw}`)
+    const meta = JSON.parse(readFileSync(path.join(dirLog, `${base}-raw-01.meta.json`), 'utf8'))
+    assert.equal(meta.model, 'nvidia/nemotron-3.5-super-vl-120b-a12b')
+    assert.equal(meta.think, 'none', 'con su nivel de think')
+    assert.equal(typeof meta.ms, 'number', 'y cuánto tardó')
+    app.destroy()
+  } finally {
+    process.env.DECAIL_HOME = home
+    process.env.DECAIL_LOG_DIR = logDir
+    rmSync(dirLog, { recursive: true, force: true })
+    rmSync(dirHome, { recursive: true, force: true })
+    apiExtra.length = 0
+    forgetApiKey('nvidia')
+  }
 })
 
 await okAsync('the real image travels to the API, not the text of the marker', async () => {

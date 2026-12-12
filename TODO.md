@@ -107,3 +107,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 ## Barra de abajo
 
 - [x] 43. El nivel de think va **pegado al nombre del modelo y sin la palabra "think"**: `qwen/qwq-32b-preview none ▸ build` (antes salía `● think none` después del modo; si el modelo no piensa, no sale nada, como siempre)
+
+## Auditoría raw del backend
+
+- [x] 44. `node bin/deca.js backend settings logs true` activa la auditoría: cada petición a un modelo real deja en `/tmp/decail-logs` sus ficheros con **el mismo formato y nombramiento que el proxy** (`<fecha>-<seq-003>-original.json` con lo enviado, `<base>-raw-01.txt` con la respuesta en crudo y `<base>-raw-01.meta.json` con modelo/nivel/ms). `backend settings` solo lista, `logs false` apaga; apagado no se crea ni la carpeta, y el cambio lo obedece el daemon que ya está corriendo (no hay que reiniciarlo)

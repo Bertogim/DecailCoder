@@ -11,7 +11,7 @@
 // That is why it is created with the same two agents that exist today.
 // ---------------------------------------------------------------------------
 
-import { existsSync, writeFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { dataDir } from './paths.js'
 import { AGENTS } from '../agents.js'
@@ -32,6 +32,8 @@ export function configPlaceholder() {
     v: 1,
     agents: AGENTS.map((a) => ({ id: a.id, name: a.name, desc: a.desc, prompt: '' })),
     models: [],
+    // settings of the backend (node bin/deca.js backend settings <clave> <valor>)
+    backend: { logs: false },
   }
 }
 
@@ -47,4 +49,44 @@ export function ensureConfig(dir) {
   return file
 }
 
-export default { configPath, configPlaceholder, ensureConfig }
+/** The config as it is on disk (an empty one if there is nothing or it is broken) */
+export function readConfig(dir) {
+  const file = configPath(dir)
+  try {
+    const data = JSON.parse(readFileSync(file, 'utf8'))
+    return data && typeof data === 'object' ? data : {}
+  } catch {
+    return {}
+  }
+}
+
+/** The settings of the backend, with their defaults (nothing is forced).
+ * Only an exact `true` counts as on: a weird value (something typed by hand)
+ * is read as off, never as on. */
+export function backendSettings(dir) {
+  const cfg = readConfig(dir)
+  const set = (cfg && typeof cfg.backend === 'object' && cfg.backend) || {}
+  return { logs: set.logs === true }
+}
+
+/**
+ * Saves one setting of the backend (`backend settings logs true`).
+ * The config keeps what the user put there by hand: only the key changes.
+ * @returns {boolean} the value left saved
+ */
+export function setBackendSetting(dir, key, value) {
+  const file = configPath(dir)
+  // if there is no file yet, the placeholder is written first: the setting is
+  // added to it, it does not replace it (what the user put by hand stays)
+  ensureConfig(dir)
+  const cfg = readConfig(dir)
+  const backend = cfg.backend && typeof cfg.backend === 'object' ? { ...cfg.backend } : {}
+  backend[key] = value
+  cfg.backend = backend
+  writeFileSync(file, JSON.stringify(cfg, null, 2))
+  return !!backend[key]
+}
+
+export default {
+  configPath, configPlaceholder, ensureConfig, readConfig, backendSettings, setBackendSetting,
+}

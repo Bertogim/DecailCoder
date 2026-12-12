@@ -18,6 +18,7 @@ import { existsSync, readFileSync, writeFileSync, rmSync } from 'node:fs'
 import { homedir, tmpdir } from 'node:os'
 import path from 'node:path'
 import { Vault } from '../backend/db.js'
+import { rawLogOpen, rawLogTurn } from '../backend/rawlog.js'
 import { dataDir } from '../state/paths.js'
 
 /**
@@ -315,6 +316,9 @@ export async function listModels(providerId, key) {
  * piece of the answer as it arrives; `onReasoning(text)`, with the thinking of
  * the models that THINK, when they send it apart. The promise resolves when it
  * ends.
+ *
+ * With the audit on (`backend settings logs true`) each request leaves its
+ * trail of raw files on disk: see src/backend/rawlog.js.
  * @param {object}   opts
  * @param {string}   opts.provider
  * @param {string}   opts.key
@@ -346,6 +350,11 @@ export async function streamChat(opts) {
     // a model that thinks, at none: it is asked not to (if it can)
     cuerpo.chat_template_kwargs = { thinking: false }
   }
+  // la auditoría raw, si está activada: se abre la carpeta de este request
+  const raw = rawLogOpen(cuerpo)
+  const t0 = Date.now()
+  let completo = '' // the answer whole, which is what the raw file carries
+  let razonado = '' // and the thinking, for the models that only send that
   const res = await http(p.chatUrl, {
     method: 'POST',
     headers: {
@@ -379,7 +388,9 @@ export async function streamChat(opts) {
             const piece = delta?.content
             // the thinking, when the model sends it apart from the answer
             const razona = delta?.reasoning_content || delta?.reasoning
+            if (razona) razonado += String(razona)
             if (razona && opts.onReasoning) opts.onReasoning(String(razona))
+            if (piece) completo += String(piece)
             if (piece) opts.onChunk(String(piece))
           } catch {
             /* a half line: it arrives whole in the next read */
@@ -388,5 +399,14 @@ export async function streamChat(opts) {
       }
       i = buf.indexOf('\n')
     }
+  }
+  // the answer of this request, in the clear (nothing for an empty one)
+  if (razonado || completo) {
+    rawLogTurn(raw, completo || razonado, {
+      model: opts.model,
+      think: nivel,
+      tools: (opts.tools || []).length,
+      ms: Date.now() - t0,
+    })
   }
 }
