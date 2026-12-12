@@ -2675,6 +2675,23 @@ await okAsync('an error always has a retry (r asks again)', async () => {
   app.destroy()
 })
 
+await okAsync('a new session already sees the models of a connected provider', async () => {
+  // sin abrir /connect: al arrancar, los modelos del proveedor con clave
+  // guardada ya están en el picker
+  const app = makeApp()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.start()
+  assert.ok(await waitFor(() => app.detectedModels.length === 2, 3000),
+    `los modelos se detectaron al arrancar: ${app.detectedModels.length}`)
+  await type(app, '\x04') // ctrl+d
+  const items = app.store.overlay.items
+  assert.ok(items.some((i) => i.group && i.provider === 'nvidia'), 'el grupo de nvidia está')
+  assert.equal(items.find((i) => i.group)?.shortcut, '2 models', 'con su cuenta')
+  forgetApiKey('nvidia')
+  app.destroy()
+})
+
 await okAsync('an invalid key is not saved', async () => {
   apiFail = true
   try {

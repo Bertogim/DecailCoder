@@ -144,6 +144,9 @@ export class App {
     this.out.on?.('resize', this.onResize)
 
     this.render()
+    // una sesión nueva ya ve los modelos de los proveedores conectados: no
+    // hace falta abrir /connect para que aparezcan en el picker
+    this.detectModels()
     return this
   }
 

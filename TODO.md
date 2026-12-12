@@ -21,7 +21,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 - [x] 9. Filtrar los modelos que no son de texto (embeddings, rerank, clip, ocr, audio…: `esModeloDeTexto()` los descarta en `listModels`, antes de llegar al picker)
 - [x] 10. La barra espaciadora no funciona en el chat (el parser la anuncia como `space` sin texto: ahora escribe su espacio en la caja, en la línea de path de /cd, al renombrar y al pegar una API key; de paso, ⌃u ya no deja el cursor colgando)
 - [x] 11. Los errores siempre con retry (el mensaje de error acaba en "— r to retry"; `r` con la caja vacía vuelve a preguntar lo último sin duplicar el mensaje del usuario; si no hay error, la `r` se escribe normal)
-- [ ] 12. En una sesión nueva no salen los modelos de NVIDIA hasta darle en connect
+- [x] 12. En una sesión nueva no salen los modelos de NVIDIA hasta darle en connect (ahora `start()` lanza la detección: los modelos de los proveedores con clave guardada están en el picker desde el primer frame)
 
 ## Menú de models
 
