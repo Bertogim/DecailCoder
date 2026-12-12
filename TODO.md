@@ -52,7 +52,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 
 ## Búsqueda en /models y /cd
 
-- [ ] 22. /models tenga arriba una barra de búsqueda como en /cd; al escribir no se ponga el texto negro (arreglado en ambos)
+- [ ] 22. /models tenga arriba una barra de búsqueda como en /cd; al escribir no se ponga el texto negro
 - [ ] 23. No haya que hacer clic en la búsqueda: si escribes, se busca ahí
 - [ ] 24. Al elegir un modelo, se limpie la búsqueda obviamente
 
