@@ -988,6 +988,10 @@ export class App {
           this.wsActionRun((ov.items || [])[ov.index])
           return
         }
+        if (ov.type === 'connect-actions') {
+          this.connectActionRun((ov.items || [])[ov.index])
+          return
+        }
         if (ov.type === 'models') {
           const item = (ov.items || [])[ov.index]
           if (item && item.nuevo) return this.openConnect()
@@ -1989,9 +1993,10 @@ export class App {
       this.showToast(`${item.label}: coming soon`, 'warn')
       return
     }
-    // already connected: go straight to choosing one of its models
+    // already connected: what to do with it (choose a model, or disconnect)
     if (apiKeyOf(item.id)) {
-      this.openModelPicker()
+      const menu = this.connectActionsOverlay(item)
+      if (menu) this.store.openOverlay(menu)
       return
     }
     const p = providerById(item.id)
@@ -2006,6 +2011,37 @@ export class App {
       input: new TextBuffer(''),
     })
     this.setStatus(`paste the API key of ${p.name}`, 'info')
+  }
+
+  /** Menu over a CONNECTED provider: choose a model, or disconnect it */
+  connectActionsOverlay(item) {
+    const p = providerById(item?.id)
+    if (!p) return null
+    const found = this.detectedModels.filter((m) => m.provider === p.id)
+    return {
+      type: 'connect-actions',
+      providerId: p.id,
+      minWidth: 46,
+      index: 0,
+      scrollTop: 0,
+      items: [
+        { label: 'models', desc: `${found.length} ${found.length === 1 ? 'model' : 'models'} — choose which one answers` },
+        { label: 'disconnect', desc: `forget the API key of ${p.name}` },
+      ],
+    }
+  }
+
+  /** Runs an option of the menu of a connected provider */
+  connectActionRun(item) {
+    const ov = this.store.overlay
+    const prov = ov?.providerId || item?.providerId
+    if (!prov) return
+    if (item?.label === 'disconnect') {
+      this.store.closeOverlay()
+      this.connectForget(prov)
+      return
+    }
+    this.openModelPicker()
   }
 
   /** ⏎ in the key prompt: save it, validate it and list its models */
@@ -2441,7 +2477,7 @@ export class App {
       this.sessionClose(items[ov.index])
       return
     }
-    // in the provider menu: ⏎ connects (or opens its models), d forgets the key
+    // in the provider menu: ⏎ connects (or opens its menu), d forgets the key
     if (ov.type === 'connect') {
       if (ev.name === 'd' || ev.text === 'd') return this.connectForget(items[ov.index]?.id)
     }
@@ -2514,6 +2550,10 @@ export class App {
         }
         if (ov.type === 'ws-actions') {
           this.wsActionRun(items[ov.index])
+          return
+        }
+        if (ov.type === 'connect-actions') {
+          this.connectActionRun(items[ov.index])
           return
         }
         if (ov.type === 'models') {

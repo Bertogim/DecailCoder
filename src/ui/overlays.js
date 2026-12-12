@@ -43,6 +43,7 @@ function hintOf(overlay) {
   if (overlay.type === 'sessions') return ' ↑↓ move   ⏎ open   x close   esc exit '
   if (overlay.type === 'workspaces') return ' ↑↓ move   ⏎ switch   r rename   c color   p path   x close   esc exit '
   if (overlay.type === 'msg-actions') return ' ↑↓ move   ⏎ apply   esc cancel '
+  if (overlay.type === 'connect-actions') return ' ↑↓ move   ⏎ choose   esc cancel '
   if (overlay.type === 'agents') return ' ↑↓ move   ⏎ choose   esc close '
   if (overlay.type === 'connect') return ' ↑↓ move   ⏎ connect   d disconnect   esc close '
   if (overlay.type === 'models') {
@@ -217,7 +218,9 @@ export function renderOverlay(screen, t, overlay, width, height) {
                   ? 'agents'
                   : overlay.type === 'connect'
                     ? 'connect a provider'
-                    : overlay.type === 'default-models'
+                    : overlay.type === 'connect-actions'
+                      ? 'this provider'
+                      : overlay.type === 'default-models'
                       ? overlay.title || 'which model'
                       : overlay.title || 'picker'
 

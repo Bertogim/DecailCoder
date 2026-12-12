@@ -2931,6 +2931,29 @@ await okAsync('a long path in the /cd line is read from the cursor, not cut', as
   app.destroy()
 })
 
+await okAsync('clicking a connected provider lets you disconnect it', async () => {
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.detectModels()
+  await type(app, '/connect\r')
+  app.render()
+  // un clic en la fila conectada abre su menú (no el picker directamente)
+  const zona = app.overlayZones.find((z) => app.store.overlay.items[z.index]?.id === 'nvidia')
+  await type(app, `\x1b[<0;${zona.x + 5};${zona.y + 1}M`)
+  await type(app, `\x1b[<0;${zona.x + 5};${zona.y + 1}m`)
+  assert.equal(app.store.overlay?.type, 'connect-actions', 'the menu of the provider opens')
+  assert.deepEqual(app.store.overlay.items.map((i) => i.label), ['models', 'disconnect'])
+  // y de ahí se desconecta
+  await type(app, '\x1b[B\r')
+  assert.equal(apiKeyOf('nvidia'), null, 'the key is gone')
+  assert.equal(app.store.provider, 'decail', 'back to the local engine')
+  assert.equal(app.store.overlay?.type, 'connect', 'and the menu says it')
+  assert.ok(app.store.overlay.items[0].desc.includes('needs an API key'), 'now it asks for a key')
+  app.destroy()
+})
+
 await okAsync('an invalid key is not saved', async () => {
   apiFail = true
   try {

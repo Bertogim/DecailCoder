@@ -62,4 +62,4 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 
 ## Desconectar proveedor
 
-- [ ] 26. si hago clic en un proovedor ya conectado me deje desconectarlo
+- [x] 26. si hago clic en un proovedor ya conectado me deje desconectarlo (el clic abre el menú del proveedor: `models` para elegir con cuál contesta, `disconnect` para olvidar su clave)
