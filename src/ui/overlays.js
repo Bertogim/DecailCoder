@@ -45,7 +45,8 @@ function hintOf(overlay) {
   if (overlay.type === 'msg-actions') return ' ↑↓ move   ⏎ apply   esc cancel '
   if (overlay.type === 'agents') return ' ↑↓ move   ⏎ choose   esc close '
   if (overlay.type === 'connect') return ' ↑↓ move   ⏎ connect   d disconnect   esc close '
-  if (overlay.type === 'models') return ' ↑↓ move   ⏎ unfold / choose   f fav   esc close '
+  if (overlay.type === 'models') return ' ↑↓ move   ⏎ unfold / choose   f fav   d def   esc close '
+  if (overlay.type === 'default-models') return ' ↑↓ move   ⏎ choose   esc keep the current one '
   return ' ↑↓ move   ⏎ select   esc close '
 }
 
@@ -296,7 +297,9 @@ export function renderOverlay(screen, t, overlay, width, height) {
                   ? 'agents'
                   : overlay.type === 'connect'
                     ? 'connect a provider'
-                    : overlay.title || 'picker'
+                    : overlay.type === 'default-models'
+                      ? overlay.title || 'which model'
+                      : overlay.title || 'picker'
 
   // --- top row: ╭ title ─ path ─ n ▾ ╮ (exact width) -----------------------
   const path_ = overlay.path ? ` ${truncate(overlay.path, Math.floor(boxW * 0.5))} ` : ''

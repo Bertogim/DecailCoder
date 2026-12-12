@@ -2754,6 +2754,43 @@ await okAsync('favorites and the 5 most recent come first, and unfolded', async 
   app2.destroy()
 })
 
+await okAsync('a default model (or several: a new chat asks which one)', async () => {
+  savePrefs(prefsVacios()) // máquina limpia
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.detectModels()
+  await type(app, '\x04') // ctrl+d
+  // el grupo de nvidia viene cerrado (el modelo en uso es el local): se abre y
+  // el marcador cae en su primer modelo
+  const ov = app.store.overlay
+  ov.index = ov.items.findIndex((i) => i.group && i.provider === 'nvidia')
+  await type(app, '\r')
+  const primero = app.store.overlay.items[app.store.overlay.index]
+  assert.equal(primero.id, 'meta/llama-3.3-70b-instruct', 'el primer modelo del grupo')
+  // d sobre la fila marcada: modelo por defecto
+  await type(app, 'd')
+  assert.deepEqual(app.prefs.defaults, ['nvidia/meta/llama-3.3-70b-instruct'])
+  await type(app, '\x1b')
+  // con UNO por defecto: el chat nuevo se queda con él y lo dice
+  await type(app, '\x14') // ctrl+t
+  assert.equal(app.store.model, 'meta/llama-3.3-70b-instruct', 'se aplica solo')
+  const aviso = app.store.active.messages.at(-1)
+  assert.match(aviso.parts[0].text, /^switched model to /, 'y queda dicho en el chat')
+  // con VARIOS: el chat nuevo pregunta cuál
+  app.prefs.defaults.push('nvidia/nvidia/llama-3.1-nemotron-70b-instruct')
+  savePrefs(app.prefs)
+  await type(app, '\x14')
+  assert.equal(app.store.overlay?.type, 'default-models', 'pregunta cuál')
+  assert.equal(app.store.overlay.items.length, 2, 'con los dos por defecto')
+  await type(app, '\x1b[B\r') // el segundo
+  assert.equal(app.store.model, 'nvidia/llama-3.1-nemotron-70b-instruct', 'el elegido')
+  assert.equal(app.store.overlay, null, 'y se cierra')
+  forgetApiKey('nvidia')
+  app.destroy()
+})
+
 await okAsync('an invalid key is not saved', async () => {
   apiFail = true
   try {

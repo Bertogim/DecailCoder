@@ -998,6 +998,12 @@ export class App {
           this.connectPick((ov.items || [])[ov.index])
           return
         }
+        if (ov.type === 'default-models') {
+          const item = (ov.items || [])[ov.index]
+          if (item?.modelo) this.elegirModelo(item.modelo)
+          this.store.closeOverlay()
+          return
+        }
         if (ov.type === 'agents') {
           this.agentPick((ov.items || [])[ov.index])
           return
@@ -1234,7 +1240,44 @@ export class App {
     this.mergeMode = false
     this.mergeSel.clear()
     this.setStatus('new chat', 'ok')
+    // un chat nuevo se queda con el modelo por defecto (o pregunta cuál)
+    this.modeloPorDefecto()
     return chat
+  }
+
+  /**
+   * The model of a NEW chat: with one default it is applied (and the chat says
+   * so); with several, the chat asks which one to use; with none, the current
+   * model stays, as always.
+   */
+  modeloPorDefecto() {
+    const defs = this.prefs.defaults
+    if (!defs.length) return
+    if (defs.length === 1) {
+      const m = this.modelFind(defs[0])
+      if (m) this.elegirModelo(m)
+      return
+    }
+    this.store.openOverlay({
+      type: 'default-models',
+      minWidth: 52,
+      title: 'which model for this chat',
+      index: 0,
+      scrollTop: 0,
+      items: defs.map((clave) => {
+        const m = this.modelFind(clave)
+        const p = m ? providerById(m.provider) : null
+        return {
+          modelo: m,
+          provider: m?.provider,
+          id: m?.id,
+          label: m ? m.id : clave,
+          desc: m ? m.desc || '' : 'not available',
+          // the color of its company, like in the tree of the picker
+          color: p?.color,
+        }
+      }),
+    })
   }
 
   clearChat() {
@@ -1598,6 +1641,23 @@ export class App {
     if (antes?.type === 'models') this.store.openOverlay(this.modelsOverlay(antes.scrollTop || 0))
   }
 
+  /** d over a row of the picker: default for the new chats (or not anymore) */
+  modeloDefToggle(item) {
+    if (!item || !item.provider || !item.id) return
+    const clave = `${item.provider}/${item.id}`
+    const { lista, dentro } = toggleEn(this.prefs.defaults, clave)
+    this.prefs.defaults = lista
+    savePrefs(this.prefs)
+    this.showToast(
+      dentro
+        ? `${item.id} is the default for the new chats`
+        : `${item.id} is not the default anymore`,
+      'ok',
+    )
+    const antes = this.store.overlay
+    if (antes?.type === 'models') this.store.openOverlay(this.modelsOverlay(antes.scrollTop || 0))
+  }
+
   /** The 5 most recent models (the chosen ones, most recent first) */
   modelosRecientes() {
     return this.prefs.recents.slice(0, 5)
@@ -1623,10 +1683,15 @@ export class App {
       grupos.get(m.provider).push(m)
     }
 
-    /** a row of a model: with its color, the ✓ of the one in use and the ★ */
+    /** a row of a model: with its color, the ★ of a favorite, the ◆ of a
+   * default and the ✓ of the one in use */
     const filaModelo = (m, { grupo, depth, color, fav = false }) => {
-      const esActual = `${m.provider}/${m.id}` === actual
-      const marcas = [fav ? '★' : '', esActual ? '✓' : ''].filter(Boolean).join(' ')
+      const clave = `${m.provider}/${m.id}`
+      const marcas = [
+        fav || this.prefs.favorites.includes(clave) ? '★' : '',
+        this.prefs.defaults.includes(clave) ? '◆' : '',
+        clave === actual ? '✓' : '',
+      ].filter(Boolean).join(' ')
       return {
         // the label is the id the API uses: it goes whole, with no
         // description: the color and the indent already say whose it is
@@ -2293,6 +2358,17 @@ export class App {
     // in the model picker: f marks the selected model as a favorite
     if (ov.type === 'models' && (ev.name === 'f' || ev.text === 'f')) {
       return this.modeloFavToggle(items[ov.index])
+    }
+    // in the model picker: d marks it as the default for the new chats
+    if (ov.type === 'models' && (ev.name === 'd' || ev.text === 'd')) {
+      return this.modeloDefToggle(items[ov.index])
+    }
+    // several defaults: a new chat asks which one to use
+    if (ov.type === 'default-models' && ev.name === 'enter') {
+      const item = items[ov.index]
+      if (item?.modelo) this.elegirModelo(item.modelo)
+      this.store.closeOverlay()
+      return
     }
     // in the workspace picker: r rename · c color · p path · x close the selected one
     if (ov.type === 'workspaces') {
