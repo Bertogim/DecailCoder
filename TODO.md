@@ -35,7 +35,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 
 ## /connect
 
-- [ ] 17. /connect quita las tarjetas y déjalo con el color izquierdo como en /models
+- [x] 17. /connect quita las tarjetas y déjalo con el color izquierdo como en /models (filas normales con el cuadrado ■ del color de cada empresa a la izquierda; de paso: `setModel` ya viaja al daemon —si no, el snapshot devolvía el modelo a decail-1—, el refresco de /connect no pierde el scroll y la rueda de /models ya no previsualiza)
 
 ## /agent
 
