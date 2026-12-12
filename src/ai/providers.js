@@ -226,12 +226,13 @@ export function esModeloDeTexto(modelo, raw = null) {
 /**
  * And does it SEE? A vision model answers text given an image. FIRST what the
  * API says about it (if it says anything: modalities, capabilities…); only if
- * it says nothing — NVIDIA— the name is read ("vl", "vlm", "vision", VILA).
- * That way nothing is guessed when the data exists, and the name is the plan B.
+ * it says nothing — NVIDIA— the name is read. In the name: "vl", "vlm",
+ * "vision", the OMNI ones (text+image+audio: nemotron-3-nano-omni...), the
+ * multimodal ones and the known vision families (llava, fuyu, vila...).
  * @param {string|object} modelo the id, or a model of the list (with its raw)
  */
-const VISION = /(?:^|[-_/])(?:vl|vlm|vision)(?:$|[-_/])|vila/i
-const VIENDO = /\b(image|vision|visual|multimodal|vl|vlm)\b|text->image|image->text/
+const VISION = /(?:^|[-_/])(?:vl|vlm|vision|omni|multimodal|llava|fuyu|minicpm|cogvlm)(?:$|[-_/])|vila/i
+const VIENDO = /\b(image|images|vision|visual|multimodal|omni|vl|vlm)\b|text->image|image->text|text\+image/
 
 export function esModeloVision(modelo) {
   const raw = typeof modelo === 'object' ? modelo?.raw : null

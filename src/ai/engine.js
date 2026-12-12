@@ -54,7 +54,6 @@ export class Token {
  */
 function messagesOf(chat, vision = true) {
   const out = []
-  let avisado = false
   for (const m of chat.messages) {
     const text = (m.parts || [])
       // a notice of the frontend (api:false) is for the user, not context
@@ -69,10 +68,13 @@ function messagesOf(chat, vision = true) {
       out.push({ role, content: text })
       continue
     }
-    // con imágenes: el texto y una parte por imagen
-    if (!vision && !avisado) {
-      avisado = true
-      out.push({ role: 'system', content: '(the model in use does not see images: they were not sent)' })
+    // con imágenes: el texto y una parte por imagen. Si el modelo NO ve, los
+    // marcadores se limpian del texto y no se manda nada que no pueda leer: ni
+    // la imagen ni una nota pidiendo perdón (que es lo que hacía el modelo
+    // contestar "no puedo ver imágenes")
+    if (!vision && imgs.length) {
+      out.push({ role, content: text.replace(/\s*\[Image \d+\]/g, '').trim() })
+      continue
     }
     const Partes = []
     if (text) Partes.push({ type: 'text', text })

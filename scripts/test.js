@@ -2498,12 +2498,14 @@ await okAsync('⌃V / ⌃⇧V paste from the system clipboard (the terminal keep
     assert.equal(app.buffer.value, 'nvapi-del-portapapeles', 'in the box it goes to the box')
     // and with no way to read it, it says so instead of pretending
     setClipboardReader(() => null)
+    setClipboardImageReader(() => null) // ni texto ni imagen: nada que pegar
     app.buffer.value = ''
     await type(app, '\x16')
     assert.ok(app.toast && /cannot read the clipboard/.test(app.toast.text), `notice: ${app.toast?.text}`)
     app.destroy()
   } finally {
     setClipboardReader(null)
+    setClipboardImageReader(null)
   }
 })
 
@@ -3233,6 +3235,59 @@ await okAsync('the real image travels to the API, not the text of the marker', a
   setClipboardImageReader(null)
   apiExtra.length = 0
   forgetApiKey('nvidia')
+  app.destroy()
+})
+
+await okAsync('pasting an image on a model that does not see: no image and no apology', async () => {
+  apiExtra.push({ id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', owned_by: 'nvidia' })
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.detectModels()
+  // un modelo que NO ve (llama-3.3)
+  await type(app, '/model meta/llama-3.3-70b-instruct\r')
+  setClipboardReader(() => null)
+  setClipboardImageReader(() => ({ mime: 'image/png', data: 'X', bytes: 100 }))
+  await type(app, '\x16')
+  assert.ok(/does not see images/.test(app.toast.text), `se avisa al pegar: ${app.toast.text}`)
+  await type(app, 'qué se ve\r')
+  await new Promise((r) => setTimeout(r, 500))
+  const enviado = lastChatBody?.messages?.at(-1)
+  assert.equal(enviado.content, 'qué se ve', 'al modelo va el texto limpio, sin marcadores')
+  assert.ok(!JSON.stringify(lastChatBody.messages).includes('image_url'), 'y sin imagen')
+  // y con uno que SÍ ve (omni, que antes no se detectaba): va la imagen
+  await type(app, '/model nvidia/nemotron-3-nano-omni-30b-a3b-reasoning\r')
+  setClipboardImageReader(() => ({ mime: 'image/png', data: 'REAL', bytes: 100 }))
+  await type(app, '\x16')
+  assert.ok(/Image 1/.test(app.toast.text) && !/does not see/.test(app.toast.text), 'el omni sí que ve')
+  await type(app, 'qué se ve\r')
+  await new Promise((r) => setTimeout(r, 500))
+  const partes = lastChatBody?.messages?.at(-1)?.content
+  assert.ok(Array.isArray(partes) && partes.some((p) => p.type === 'image_url'), 'la imagen va')
+  setClipboardReader(null)
+  setClipboardImageReader(null)
+  apiExtra.length = 0
+  forgetApiKey('nvidia')
+  app.destroy()
+})
+
+await okAsync('the scroll snaps to messages, softly', async () => {
+  const app = makeApp(100, 20)
+  await app.start()
+  await type(app, '\x1b2') // the chat with the long history
+  // cada página sube: la vista debería acabar en el borde de un mensaje
+  await type(app, '\x1b[5~') // page up
+  const top1 = app.store.active.scroll
+  assert.ok(top1 > 0, 'scrolled')
+  const lineas = app.msgRender.lines
+  const altura = app.msgRender.view.h
+  const inicio = lineas.length - top1 - altura
+  const borde = inicio === 0 || lineas[inicio].msgId !== lineas[inicio - 1].msgId
+  assert.ok(borde || inicio >= lineas.length - 1, `snapped or at the end: top=${inicio}`)
+  // y vuelve al final con page down
+  await type(app, '\x1b[6~')
+  assert.equal(app.store.active.scroll, 0, 'back to the end')
   app.destroy()
 })
 

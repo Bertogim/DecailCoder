@@ -82,3 +82,8 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 
 - [x] 35. Que los `[Image x]` tengan otro color de fondo más importante, para diferenciarlos del texto (chip con el fondo del botón primario, en la caja y en el historial; y si los borras, se borra todo el segmento de una y su imagen se suelta)
 - [x] 36. A la IA se le pasa la imagen de verdad (`image_url` con el `data:…;base64` real de lo que pegaste, no solo el texto del marcador; comprobado de punta a punta con test)
+
+## Scroll e imágenes
+
+- [x] 37. La barra de scroll prioriza snapear a mensajes, pero si en un segmento no hay borde no snapea, y sin exagerar (snap suave al borde de mensaje con una tolerancia de un tercio de la pantalla: si no hay borde cerca —un mensaje larguísimo— el scroll sigue fila a fila)
+- [x] 38. "la IA dice que no puede ver la imagen": los modelos OMNI y multimodal sí se detectan como visión (`nemotron-3-nano-omni-30b-a3b-reasoning`, `multimodal`, `llava`, `fuyu`…), y cuando el modelo NO ve no se le manda la imagen ni una nota pidiendo perdón: se le manda el texto limpio de marcadores y se avisa a ti al pegar

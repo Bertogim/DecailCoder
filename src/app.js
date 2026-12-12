@@ -1228,8 +1228,41 @@ export class App {
   scrollChat(delta) {
     const chat = this.store.active
     if (!chat) return
-    chat.scroll = Math.max(0, chat.scroll + delta)
-    if (delta < 0) chat.follow = true
+    // el scroll SNAPEA a los mensajes: la vista se coloca en el borde de uno,
+    // para no dejar ninguno partido por la mitad. Pero es un snap suave: si en
+    // el segmento no hay ningún borde (un mensaje largo que ocupa media pantalla
+    // y pico) no se snapea, y el salto nunca es exagerado
+    const view = this.msgRender
+    const lineas = view?.lines || []
+    const altura = view?.view?.h || 0
+    const total = lineas.length
+    const maxScroll = Math.max(0, total - altura)
+    // scroll = 0 es el final; al subir, el top baja de índice
+    const inicioAntes = Math.max(0, Math.min(total - chat.scroll - altura, maxScroll))
+    let inicio = Math.max(0, Math.min(inicioAntes - delta, maxScroll))
+    if (lineas.length && altura) {
+      // bordes de mensaje: la primera línea de cada uno
+      const bordes = [0]
+      for (let i = 1; i < lineas.length; i++) {
+        if (lineas[i].msgId !== lineas[i - 1].msgId) bordes.push(i)
+      }
+      // tolerancia: un trozo de la pantalla. Más lejos que eso, no se snapea
+      const tolerancia = Math.max(3, Math.floor(altura / 3))
+      if (delta >= 0) {
+        // hacia lo viejo: el borde del mensaje en el que caemos, si empieza cerca
+        let actual = 0
+        for (const b of bordes) if (b <= inicio) actual = b
+        if (inicio - actual <= tolerancia && actual < inicioAntes) inicio = actual
+      } else {
+        // hacia lo nuevo: el siguiente borde, si queda cerca
+        const siguiente = bordes.find((b) => b >= inicio)
+        if (siguiente !== undefined && siguiente - inicio <= tolerancia && siguiente > inicioAntes) {
+          inicio = siguiente
+        }
+      }
+    }
+    chat.scroll = Math.max(0, Math.min(total - inicio - altura, maxScroll))
+    if (chat.scroll === 0) chat.follow = true
     this.backend.estimateUsage()
     this.scheduleRender()
   }
