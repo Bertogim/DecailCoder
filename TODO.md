@@ -1,66 +1,30 @@
 # TODO
 
-## Connect - Tarjetas con colores de empresa
+Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. Ni un paso adelanta al siguiente.
 
-Hacer el select de connect así, como tarjetas y más scrolleando abajo, con sus colores típicos de cada empresa [Image 1].
+## Connect
 
-## Connect - Arreglar salto de línea
+- [ ] 1. Connect — el select como tarjetas, scrolleando, con los colores típicos de cada empresa
+- [ ] 2. Connect — que no salten de línea las filas
+- [ ] 3. Connect — left border del color de la empresa en cada tarjeta
+- [ ] 4. Connect — tree desplegable por empresa/proveedor con su color
 
-Arreglar en connect que saltan de línea [Image 2].
+## Markdown
 
-## Connect - Left border por empresa
+- [ ] 5. Markdown — compatibilidad full
+- [ ] 6. El mensaje con markdown ("¿Quieres continuar con el **tab bar renderer**") salía con los asteriscos a la vista
 
-Ponerle un left border color a cada uno del color de su empresa.
+## Chat
 
-## Connect - Tree desplegable por empresa/proveedor
+- [ ] 7. Placeholder del nombre del modelo cuando responde
+- [ ] 8. Mensaje tipo "switched model to" en el chat al cambiar de modelo
+- [ ] 9. Filtrar los modelos que no son de texto
+- [ ] 10. La barra espaciadora no funciona en el chat
+- [ ] 11. Los errores siempre con retry
+- [ ] 12. En una sesión nueva no salen los modelos de NVIDIA hasta darle en connect
 
-Mejor aún, que se desplieguen, como un tree para cada empresa o proveedor con su color.
+## Menú de models
 
-## Markdown - Compatibilidad full
-
-haz full compatibilidad markdown
-
-## Mensaje "¿Quieres continuar con el tab bar renderer"
-
-"¿Quieres continuar con el **tab bar renderer**" me ha salido así tal cual
-
-## Placeholder del nombre del modelo
-
-arregla el placeholder del nombre del modelo cuando te responde
-
-## Mensaje switched model to en el chat
-
-un mensaje tipo switched model to en el chat cuando se cambia
-
-## Filtrar modelos
-
-descarta modelos que no son de texto
-
-## Barra espaciadora en el chat
-
-no funciona*
-
-## Retry en errores
-
-haz que errores como este siempre tengan retry " ▸   error nvidia/nvidia/nemotron-3.5-super-vl-120b-a12b: Upstream
-  ▸   request failed"
-
-## Session nueva - modelos NVIDIA
-
-en una sesion nueva, hasta que no le doy en connect a nvidia no me salen todos sus modelos, o no se si con el remaster de la lista de modelos estara arreglado
-
-## Menu de models
-
-en el menu de models, primero los 5 mas recientes por defecto desplegado, recent, y la habilidad de ponerse favoritos que estara antes y desplegado por defecto
-
-## Path seleccionado
-
-cuando en "path:" selecciono ese texto, se pone en negro, en vez de en blanco color normal, y mientras escribo, se deberia actualizar lo de abajo de path para autocompletar o mostrar dentro de ahi todo
-
-## Modelo por defecto
-
-tambien haz que te puedas poner un modelo por defecto, o varios, si hay varios cada vez en un chat nuevo te haga elegir entre esos
-
-## Commit push
-
-commit push y de otras cosas con buen mensaje, añade en el TODO por cada paso commit push
+- [ ] 13. Menú de models: los 5 más recientes ("recent") desplegados, y favoritos antes, también desplegados
+- [ ] 14. Path: al seleccionar el texto se pone negro, y debería autocompletar mientras escribes
+- [ ] 15. Modelo por defecto (o varios: en cada chat nuevo te hace elegir entre ellos)
