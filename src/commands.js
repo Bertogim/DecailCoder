@@ -103,9 +103,8 @@ export async function runCommand(app, name, arg) {
       if (arg) {
         // the detected ones count too: /model <id> after /connect works
         const m = app.modelFind(arg) || findModel(arg)
-        if (m) {
-          store.setModel(m.provider, m.id)
-          app.setStatus(`model ${m.provider}/${m.id}`, 'ok')
+        if (app.elegirModelo(m)) {
+          // elegirModelo ya avisa en el chat y en la barra de estado
         } else {
           chat.system(`unknown model: ${arg} — use /model to see the list`)
         }

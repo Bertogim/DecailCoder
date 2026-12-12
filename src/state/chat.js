@@ -35,8 +35,13 @@ export function diffPart(file, added, removed, lines = []) {
   return { type: 'diff', file, added, removed, lines }
 }
 
-export function systemPart(text, level = 'info') {
-  return { type: 'system', text, level }
+/**
+ * A system part. `api: false` marks the ones that are NOTHING but a notice for
+ * the user (a "switched model to…"): they are painted like any other system
+ * message, but they do not travel to the model as context.
+ */
+export function systemPart(text, level = 'info', api = true) {
+  return { type: 'system', text, level, api }
 }
 
 /** Creates a message. `meta` keeps the agent/model it was generated with. */
@@ -84,6 +89,15 @@ export class Chat {
   /** System message (notices, errors) */
   system(text, level = 'info') {
     return this.add(makeMessage('system', [systemPart(text, level)]))
+  }
+
+  /**
+   * A notice for the user that is NOT context for the model: it is painted
+   * like a system message, but it does not travel to the API (a "switched
+   * model to…" is the history of the session, not part of the conversation).
+   */
+  notice(text) {
+    return this.add(makeMessage('system', [systemPart(text, 'info', false)]))
   }
 
   /** Clears the history */

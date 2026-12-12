@@ -45,7 +45,8 @@ function messagesOf(chat) {
   const out = []
   for (const m of chat.messages) {
     const text = (m.parts || [])
-      .filter((p) => p.type === 'text' || p.type === 'system')
+      // a notice of the frontend (api:false) is for the user, not context
+      .filter((p) => p.type === 'text' || (p.type === 'system' && p.api !== false))
       .map((p) => p.text || '')
       .join('\n')
       .trim()

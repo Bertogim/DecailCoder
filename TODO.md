@@ -17,7 +17,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 ## Chat
 
 - [x] 7. Placeholder del nombre del modelo cuando responde (el chat adopta el modelo elegido con `store.setModel`, y los chats nuevos empiezan con el actual: la cabecera de la respuesta dice qué modelo contestó de verdad)
-- [ ] 8. Mensaje tipo "switched model to" en el chat al cambiar de modelo
+- [x] 8. Mensaje tipo "switched model to" en el chat al cambiar de modelo (aviso en el chat al elegirlo desde el picker, con /model, al conectar y al desconectar; es un notice: no viaja al API como contexto)
 - [ ] 9. Filtrar los modelos que no son de texto
 - [ ] 10. La barra espaciadora no funciona en el chat
 - [ ] 11. Los errores siempre con retry

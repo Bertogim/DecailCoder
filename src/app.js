@@ -952,7 +952,7 @@ export class App {
           if (item && item.nuevo) return this.openConnect()
           // a click on a group header unfolds it too
           if (item && item.group) return this.modeloGrupoToggle(item.provider)
-          this.previewModelAt(ov.index)
+          this.elegirModelo(item)
           this.store.closeOverlay()
           return
         }
@@ -1669,6 +1669,21 @@ export class App {
     this.setStatus(`model ${m.provider}/${m.id}`, 'info')
   }
 
+  /**
+   * CHOOSES a model: it is applied and the chat says so ("switched model to
+   * …"), so switching is visible in the history and not only in the footer.
+   * @param {object|string} model the item of the picker, or its id by name
+   * @returns {boolean} true when there was a model to switch to
+   */
+  elegirModelo(model) {
+    const m = typeof model === 'string' ? this.modelFind(model) : model
+    if (!m || !m.provider || !m.id) return false
+    this.previewModel(m)
+    // a NOTICE: it is read in the chat, but it is not context for the model
+    this.store.active?.notice(`switched model to ${m.provider}/${m.id}`)
+    return true
+  }
+
   // ------------------------------------------------------------------ /connect
 
   /** Menu of providers (/connect): every row is one provider of the catalog */
@@ -1789,7 +1804,7 @@ export class App {
         this.setStatus(`${p.name}: no models`, 'warn')
         return
       }
-      this.store.setModel(providerId, found[0].id)
+      this.elegirModelo(found[0])
       this.showToast(`${p.name} connected — ${found.length} models`, 'ok')
       this.setStatus(`${p.name}: ${found.length} models`, 'ok')
       // connected: the next thing is choosing which model answers
@@ -1809,7 +1824,7 @@ export class App {
     forgetApiKey(providerId)
     this.detectedModels = this.detectedModels.filter((m) => m.provider !== providerId)
     // back to the local engine: no key, no network
-    this.store.setModel('decail', 'decail-1')
+    this.elegirModelo({ provider: 'decail', id: 'decail-1' })
     this.showToast(`${p.name} disconnected`, 'ok')
     this.setStatus(`${p.name} disconnected`, 'ok')
     this.store.openOverlay(this.connectOverlay())
@@ -2179,7 +2194,7 @@ export class App {
           if (item && item.nuevo) return this.openConnect()
           // a group header unfolds (or folds) the models of its provider
           if (item && item.group) return this.modeloGrupoToggle(item.provider)
-          if (item) this.previewModel(item)
+          if (item) this.elegirModelo(item)
           this.store.closeOverlay()
           return
         }

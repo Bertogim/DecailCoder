@@ -2558,12 +2558,37 @@ await okAsync('the answer carries the model that answered it', async () => {
     'the active chat adopts it')
   await type(app, 'hola nvidia\r')
   assert.ok(await waitFor(() => !app.store.active.busy, 5000), 'the answer arrives')
-  const head = app.screen.toPlain().find((l) => l.includes('llama-3.1-nemotron-70b'))
-  assert.ok(head && head.includes('build'), `the header says the model: ${JSON.stringify(head)}`)
+  const respuesta = app.store.active.messages.filter((m) => m.role === 'assistant').at(-1)
+  assert.equal(respuesta.model, 'nvidia/llama-3.1-nemotron-70b-instruct',
+    'the answer carries the model that answered it')
+  app.render()
+  const head = app.screen.toPlain().find((l) => l.includes('llama-3.1-nemotron-70b-instruct ▸ build'))
+  assert.ok(head, `the header says the model: ${JSON.stringify(app.screen.toPlain().filter((l) => l.includes('llama')))}`)
   // y un chat nuevo empieza con el modelo actual
   await type(app, '\x14') // ctrl+t
   assert.equal(app.store.active.model, 'nvidia/llama-3.1-nemotron-70b-instruct',
     'a new chat starts with it')
+  forgetApiKey('nvidia')
+  app.destroy()
+})
+
+await okAsync('switching model leaves a notice in the chat (and it does not travel to the API)', async () => {
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.detectModels()
+  await type(app, '/model nvidia/llama-3.1-nemotron-70b-instruct\r')
+  const aviso = app.store.active.messages.at(-1)
+  assert.equal(aviso.role, 'system', 'it is a system message')
+  assert.match(aviso.parts[0].text, /^switched model to nvidia\/nvidia\/llama-3\.1-nemotron-70b-instruct$/)
+  assert.equal(aviso.parts[0].api, false, 'and it is a notice: it does not go to the model')
+  // el historial que viaja al API no lo incluye
+  app.buffer.value = 'hola'
+  await type(app, '\r')
+  await new Promise((r) => setTimeout(r, 400))
+  const roles = lastChatBody.messages.map((m) => m.role)
+  assert.ok(!roles.includes('switched model to'), 'the notice does not travel')
   forgetApiKey('nvidia')
   app.destroy()
 })
