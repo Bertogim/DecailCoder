@@ -45,6 +45,7 @@ function hintOf(overlay) {
   if (overlay.type === 'msg-actions') return ' ↑↓ move   ⏎ apply   esc cancel '
   if (overlay.type === 'agents') return ' ↑↓ move   ⏎ choose   esc close '
   if (overlay.type === 'connect') return ' ↑↓ move   ⏎ connect   d disconnect   esc close '
+  if (overlay.type === 'models') return ' ↑↓ move   ⏎ unfold / choose   esc close '
   return ' ↑↓ move   ⏎ select   esc close '
 }
 
@@ -204,8 +205,9 @@ export function renderOverlay(screen, t, overlay, width, height) {
 
   // --- measure every row: 1 + the rows its description needs -----------------
   // the description starts after the LONGEST label of the list (never past its
-  // share of the box): short labels do not waste the room of the text
-  const labelShare = Math.floor(boxW * 0.42)
+  // share of the box): short labels do not waste the room of the text. A dialog
+  // with long labels (the model ids) can ask for a bigger share.
+  const labelShare = Math.floor(boxW * (overlay.labelShare ?? 0.42))
   const labelW = Math.min(
     labelShare,
     all.reduce((m, it) => Math.max(m, strWidth(it.label || '')), 0),
@@ -229,7 +231,10 @@ export function renderOverlay(screen, t, overlay, width, height) {
   // just enough to show the marked row, as the arrows do
   const sel = Math.min(Math.max(0, overlay.index || 0), Math.max(0, all.length - 1))
   const fitAntes = Math.max(1, overlay.fit || avail)
-  let top = Math.max(0, overlay.scrollTop || 0)
+  // el scroll se ajusta a la lista que hay AHORA: un grupo que se cierra no
+  // puede dejar la ventana colgando más allá del final
+  const ultimo = Math.max(0, all.length - fitAntes)
+  let top = Math.max(0, Math.min(overlay.scrollTop || 0, ultimo))
   if (sel < top) top = sel
   if (sel > top + fitAntes - 1) top = sel - fitAntes + 1
   const ventana = (ini) => {
@@ -341,11 +346,21 @@ export function renderOverlay(screen, t, overlay, width, height) {
     const fg = selected ? p.selected : p.item
     // the row paints whole, so the wrapped description keeps the tint
     if (selected) screen.fill(bx + 1, rowY, boxW - 2, h, { bg: p.selectedBg })
-    const marker = selected ? t.glyphs.pointer : ' '
-    screen.text(bx + 3, rowY, marker + ' ', { fg: selected ? p.selected : p.itemDim, bg: rowBg }, 2)
-    // little square with the item color (a workspace, for instance)
-    if (it.color) screen.text(bx + 5, rowY, '■', { fg: it.color, bg: rowBg, bold: true }, 1)
-    screen.text(bx + (it.color ? 7 : 5), rowY, it.label, { fg, bg: rowBg, bold: selected }, labelW)
+    // árbol: las filas de los hijos van un nivel dentro, y las cabeceras de
+    // grupo llevan su marca de desplegado (▸ / ▾) en lugar de la flecha
+    const indent = (it.depth || 0) * 2
+    const marker = it.group ? (it.open ? '▾' : '▸') : selected ? t.glyphs.pointer : ' '
+    const markerFg = selected ? p.selected : it.group ? it.color || p.itemDim : p.itemDim
+    screen.text(bx + 3 + indent, rowY, marker + ' ',
+      { fg: markerFg, bg: rowBg, bold: !!it.group }, 2)
+    // little square with the item color (a workspace, for instance): a full
+    // square on a group header, a small dot on a child row
+    if (it.color) {
+      screen.text(bx + 5 + indent, rowY, it.group ? '■' : '•',
+        { fg: it.color, bg: rowBg, bold: !!it.group }, 1)
+    }
+    screen.text(bx + (it.color ? 7 : 5) + indent, rowY, it.label,
+      { fg, bg: rowBg, bold: selected || !!it.group }, labelW)
     if (it.shortcut) {
       screen.text(bx + rightEdge - strWidth(it.shortcut), rowY, it.shortcut, {
         fg: selected ? p.selected : p.shortcut,

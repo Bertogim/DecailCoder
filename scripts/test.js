@@ -2452,6 +2452,38 @@ await okAsync('each card carries the color of its company on the left border', a
   app.destroy()
 })
 
+await okAsync('the model picker is a tree: one unfoldable row per provider', async () => {
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.detectModels()
+  await type(app, '\x04') // ctrl+d
+  const ov = app.store.overlay
+  assert.equal(ov.type, 'models')
+  // nvidia is not the provider in use: its group comes FOLDED
+  const grupo = ov.items.find((i) => i.group && i.provider === 'nvidia')
+  assert.ok(grupo, 'the group row of nvidia is there')
+  assert.equal(grupo.open, false, 'folded by default')
+  assert.ok(!ov.items.some((i) => i.id === 'nvidia/llama-3.1-nemotron-70b-instruct'), 'and its models are not listed')
+  // ⏎ on the header: it unfolds (the picker stays open)
+  ov.index = ov.items.indexOf(grupo)
+  await type(app, '\r')
+  const ov2 = app.store.overlay
+  assert.equal(ov2.type, 'models', 'the picker does not close')
+  assert.equal(ov2.items.find((i) => i.group && i.provider === 'nvidia').open, true, 'unfolded')
+  const hijos = ov2.items.filter((i) => i.depth === 1)
+  assert.ok(hijos.length === 2, `its two models are listed: ${hijos.length}`)
+  assert.ok(hijos.every((i) => i.provider === 'nvidia'), 'under their provider')
+  // the marker lands on the first model, and ⏎ chooses it
+  assert.equal(app.store.overlay.index, ov2.items.indexOf(hijos[0]), 'on the first model')
+  await type(app, '\r')
+  assert.equal(app.store.overlay, null, 'the picker closes')
+  assert.equal(app.store.model, hijos[0].id, 'the chosen model is the current one')
+  forgetApiKey('nvidia')
+  app.destroy()
+})
+
 await okAsync('an invalid key is not saved', async () => {
   apiFail = true
   try {

@@ -113,6 +113,8 @@ export class App {
     // them): they feed the /model picker and travel nowhere, each frontend
     // keeps its own copy
     this.detectedModels = []
+    // groups unfolded in the model picker (the one in use is, by default)
+    this.modeloGrupos = new Map()
   }
 
   /** The backend's store (read it freely; the turns live on the other side) */
@@ -949,6 +951,8 @@ export class App {
         if (ov.type === 'models') {
           const item = (ov.items || [])[ov.index]
           if (item && item.nuevo) return this.openConnect()
+          // a click on a group header unfolds it too
+          if (item && item.group) return this.modeloGrupoToggle(item.provider)
           this.previewModelAt(ov.index)
           this.store.closeOverlay()
           return
@@ -1544,29 +1548,117 @@ export class App {
     // detected in the background while the picker opens
     this.detectModels()
     this.modelBefore = { provider: this.store.provider, model: this.store.model }
+    this.store.openOverlay(this.modelsOverlay())
+  }
+
+  /** Is the group of this provider unfolded in the model picker? (the one in
+   * use is, by default: you see where you are) */
+  modeloGrupoAbierto(prov) {
+    const guardado = this.modeloGrupos.get(prov)
+    if (guardado !== undefined) return guardado
+    return prov === this.store.provider
+  }
+
+  /** ▸ / ▾ on a group of the model picker */
+  modeloGrupoToggle(prov) {
+    this.modeloGrupos.set(prov, !this.modeloGrupoAbierto(prov))
+    // the list is rebuilt where it was: the group that was just touched is
+    // marked, and when it OPENS the marker lands on its first model
+    const antes = this.store.overlay
+    if (antes?.type === 'models') {
+      this.store.openOverlay(this.modelsOverlay(antes.scrollTop || 0, prov))
+    }
+  }
+
+  /**
+   * The model picker as a TREE: one unfoldable row per provider (with its
+   * color) and, underneath, its models. The local engine is a single model,
+   * so it is a plain row. At the bottom, the way to a provider that is not
+   * there yet.
+   * @param {number} scrollTop window to keep (rebuilding after a toggle)
+   * @param {string} [marcar] provider to leave marked (the one just toggled)
+   */
+  modelsOverlay(scrollTop = 0, marcar = null) {
     const list = this.modelItems()
     const actual = `${this.store.provider}/${this.store.model}`
-    this.store.openOverlay({
+    const grupos = new Map()
+    for (const m of list) {
+      if (!grupos.has(m.provider)) grupos.set(m.provider, [])
+      grupos.get(m.provider).push(m)
+    }
+
+    const items = []
+    let filaActual = -1
+    let filaMarca = -1
+    let filaMarcaHijo = -1
+    for (const [prov, modelos] of grupos) {
+      const p = providerById(prov)
+      if (prov === 'decail') {
+        // the local engine: ONE model, it is a row like any other
+        for (const m of modelos) {
+          items.push({
+            label: m.id,
+            desc: m.desc || '',
+            provider: prov,
+            id: m.id,
+            shortcut: 'local test engine (no key)',
+          })
+        }
+        continue
+      }
+      const abierto = this.modeloGrupoAbierto(prov)
+      if (prov === marcar) filaMarca = items.length
+      items.push({
+        // a group header: ⏎ unfolds it, with the color of the company
+        group: true,
+        open: abierto,
+        provider: prov,
+        label: p?.name || prov,
+        color: p?.color,
+        // on the right: how many models it hides
+        shortcut: `${modelos.length} ${modelos.length === 1 ? 'model' : 'models'}`,
+      })
+      if (abierto) {
+        for (const m of modelos) {
+          const esActual = `${prov}/${m.id}` === actual
+          if (esActual && filaActual === -1) filaActual = items.length
+          // the group just opened leaves the marker on its first model
+          if (prov === marcar && filaMarcaHijo === -1) filaMarcaHijo = items.length
+          items.push({
+            // the label is the id the API uses: it goes whole, with no
+            // description: the color and the indent already say whose it is
+            label: m.id,
+            provider: prov,
+            id: m.id,
+            depth: 1,
+            color: p?.color,
+            shortcut: esActual ? '✓' : '',
+          })
+        }
+      }
+    }
+    // at the very bottom: the way to a real model that is not there yet
+    items.push({
+      label: '+ connect',
+      shortcut: 'connect a real provider (API key)',
+      nuevo: true,
+    })
+
+    // the marked row: the model in use, the first model of the group just
+    // opened, or the group just touched (when it CLOSED)
+    let index = filaActual
+    if (index === -1) index = filaMarcaHijo
+    if (index === -1) index = filaMarca
+    if (index === -1) index = Math.max(0, items.findIndex((i) => i.group && i.provider === this.store.provider))
+    return {
       type: 'models',
       minWidth: 56,
-      index: Math.max(0, list.findIndex((m) => `${m.provider}/${m.id}` === actual)),
-      scrollTop: 0,
-      // the label is the id the API uses; the row says WHO serves it (the local
-      // engine says what it is: its name already carries the "provider")
-      items: [
-        ...list.map((m) => ({
-          label: m.id,
-          desc:
-            m.provider === 'decail'
-              ? m.desc
-              : (providerById(m.provider)?.name || m.provider) + (m.desc ? ` · ${m.desc}` : ''),
-          provider: m.provider,
-          id: m.id,
-        })),
-        // at the very bottom: the way to a real model that is not there yet
-        { label: '+ connect', desc: 'connect a real provider (API key)', nuevo: true },
-      ],
-    })
+      // long labels (model ids): the label column takes almost the whole box
+      labelShare: 0.9,
+      index: Math.max(0, index),
+      scrollTop,
+      items,
+    }
   }
 
   /** Applies a model (preview or choice): the item, or its id by name */
@@ -2090,6 +2182,8 @@ export class App {
           // "+ connect" goes to the provider menu: that is where a model that
           // is not in the list yet comes from
           if (item && item.nuevo) return this.openConnect()
+          // a group header unfolds (or folds) the models of its provider
+          if (item && item.group) return this.modeloGrupoToggle(item.provider)
           if (item) this.previewModel(item)
           this.store.closeOverlay()
           return

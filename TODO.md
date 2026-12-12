@@ -7,7 +7,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 - [x] 1. Connect — el select como tarjetas, scrolleando, con los colores típicos de cada empresa
 - [x] 2. Connect — que no salten de línea las filas
 - [x] 3. Connect — left border del color de la empresa en cada tarjeta
-- [ ] 4. Connect — tree desplegable por empresa/proveedor con su color
+- [x] 4. Connect — tree desplegable por empresa/proveedor con su color (va en el selector de modelos: una fila ▸/▾ por proveedor, con su color, y sus modelos dentro)
 
 ## Markdown
 
