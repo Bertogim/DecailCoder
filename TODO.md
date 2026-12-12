@@ -28,3 +28,34 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 - [x] 13. Menú de models: los 5 más recientes ("recent") desplegados, y favoritos antes, también desplegados (grupos ★ favorites y recent arriba del todo, los dos abiertos por defecto; `f` marca/desmarca y se guarda en prefs.json de la carpeta de datos)
 - [x] 14. Path: al seleccionar el texto se pone negro, y debería autocompletar mientras escribes (el valor se pinta con el color normal en vez del de la selección, que sobre fondo normal se veía negro; y al escribir, la lista de abajo se pone en la última carpeta existente con la que coincide marcada)
 - [ ] 15. Modelo por defecto (o varios: en cada chat nuevo te hace elegir entre ellos)
+
+## Selección de modelos
+
+- [ ] 16. Al seleccionar un modelo no va y se va al decail 1; que no se elija al pasar el ratón (hover), solo al hacer clic (los efectos de hover sí se ven)
+
+## /connect
+
+- [ ] 17. /connect quita las tarjetas y déjalo con el color izquierdo como en /models
+
+## /agent
+
+- [ ] 18. En la parte de abajo, el agent te lleve a /agent, no cambie sin más; cada uno con su color en /agent
+- [ ] 19. Abajo no diga el workspace (ya sale arriba)
+
+## Ruta y contexto
+
+- [ ] 20. Que siempre se vea la ruta y el contexto usado, así: 234K/1M (números de ejemplo)
+
+## /cd
+
+- [ ] 21. En el CD haya un botón "choose" de otro color al principio; sin él no se puede elegir la ruta bien, y al clicarlo se aplica esa ruta
+
+## Búsqueda en /models y /cd
+
+- [ ] 22. /models tenga arriba una barra de búsqueda como en /cd; al escribir no se ponga el texto negro (arreglado en ambos)
+- [ ] 23. No haya que hacer clic en la búsqueda: si escribes, se busca ahí
+- [ ] 24. Al elegir un modelo, se limpie la búsqueda obviamente
+
+## Input de ruta en /cd
+
+- [ ] 25. El texto input del /cd usable: si al final pone "...." no se pueda continuar la ruta (literalmente pone eso en el input)
