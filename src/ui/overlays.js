@@ -58,6 +58,122 @@ function wrapTo(text, w, max = 2) {
 }
 
 /**
+ * Rows of a card (TUI): título, cuerpo, cierre y una de aire. La tarjeta es
+ * más alta que una fila, así que la lista se recorre scrollleando: es lo que
+ * pide el menú de connect (una tarjeta por empresa, con su color).
+ */
+const CARD_H = 4
+
+/**
+ * Dibuja un diálogo cuyas filas son TARJETAS (`overlay.cards`): un recuadro
+ * redondeado por elemento, con el nombre en el color de la empresa y el estado
+ * debajo. Cada tarjeta ocupa CARD_H filas y su zona clicable cubre todas.
+ * El scroll comparte reglas con la lista plana: `overlay.fit` guarda cuántas
+ * tarjetas caben y `overlay.scrollTop` la primera que se ve.
+ * @returns {Array<{index, x, y, w, h}>} zona clicable por elemento
+ */
+function renderCards(screen, t, overlay, width, height) {
+  const all = overlay.items || []
+  const p = t.palette
+  const boxW = Math.min(width - 4, Math.max(46, overlay.minWidth || 56))
+
+  const hintLines = wrapTo(hintOf(overlay), boxW - 6)
+  const maxRows = Math.max(3, height - 10) // filas disponibles para tarjetas
+  const avail = Math.max(CARD_H, maxRows - (hintLines.length - 1))
+  const fit = Math.max(1, Math.min(all.length, Math.floor(avail / CARD_H)))
+
+  const sel = Math.min(Math.max(0, overlay.index || 0), Math.max(0, all.length - 1))
+  const last = Math.max(0, all.length - fit)
+  let top = Math.max(0, Math.min(overlay.scrollTop || 0, last))
+  if (sel < top) top = sel
+  if (sel > top + fit - 1) top = sel - fit + 1
+  // cuántas caben y desde dónde: la rueda y el hover lo leen
+  overlay.fit = fit
+  overlay.scrollTop = top
+
+  // 1 título + las tarjetas + el hint + 1 de aire + 1 de cierre
+  const boxH = 1 + fit * CARD_H + hintLines.length + 2
+  const bx = Math.max(0, Math.floor((width - boxW) / 2))
+  const by = Math.max(1, Math.floor((height - boxH) / 2))
+  overlay.rect = { x: bx, y: by, w: boxW, h: boxH }
+
+  screen.fill(bx, by, boxW, boxH, { bg: p.bg })
+
+  // --- fila de título: ╭ connect a provider ──────── n ▾ ╮ ------------------
+  const title = overlay.type === 'connect' ? 'connect a provider' : overlay.title || 'picker'
+  const marks = (top > 0 ? '▴' : '') + (top + fit < all.length ? '▾' : '')
+  const count = ` ${all.length}${marks ? ' ' + marks : ''} `
+  const label = ` ${title} `
+  const fillW = Math.max(0, boxW - 2 - strWidth(label) - strWidth(count))
+  screen.text(
+    bx, by,
+    BOX.rounded.tl + label + BOX.rounded.h.repeat(fillW) + count + BOX.rounded.tr,
+    { fg: p.border, bg: p.bg }, boxW,
+  )
+
+  // --- las tarjetas --------------------------------------------------------
+  const zones = []
+  for (let k = 0; k < fit; k++) {
+    const i = top + k
+    const it = all[i]
+    if (!it) continue
+    const cy = by + 1 + k * CARD_H
+    const selected = i === overlay.index
+    // el color de la empresa va en el nombre y en el borde de la tarjeta
+    const marca = it.color || p.title
+    const borde = { fg: selected ? marca : p.border, bg: p.bg }
+
+    // título: ╭ ❯ NVIDIA NIM ───────── connected · 24 models ✓ ╮
+    const marker = selected ? t.glyphs.pointer : ' '
+    const nombre = ` ${marker} ${it.label || ''} `
+    // a la derecha: el estado (y el ✓ de las conectadas)
+    const estado = String(it.estado || '')
+    const lado = ` ${estado}${it.shortcut ? ' ' + it.shortcut : ''} `
+    const relleno = Math.max(0, boxW - 2 - strWidth(nombre) - strWidth(lado))
+    screen.text(
+      bx, cy,
+      BOX.rounded.tl + nombre + BOX.rounded.h.repeat(relleno) + lado + BOX.rounded.tr,
+      borde, boxW,
+    )
+    // el nombre se pinta encima del borde, en su color
+    screen.text(bx + 2, cy, nombre, {
+      fg: selected ? p.selected : marca,
+      bg: selected ? p.selectedBg : p.bg,
+      bold: true,
+    }, strWidth(nombre))
+
+    // cuerpo: │ build.nvidia.com · ⏎ connect │
+    const inner = Math.max(4, boxW - 4)
+    const desc = truncate(it.desc || '', inner)
+    screen.text(bx, cy + 1, BOX.rounded.v, borde, 1)
+    screen.text(bx + 2, cy + 1, desc, {
+      fg: selected ? p.selected : p.itemDim,
+      bg: selected ? p.selectedBg : p.bg,
+    }, inner)
+    screen.text(bx + boxW - 1, cy + 1, BOX.rounded.v, borde, 1)
+
+    // cierre: ╰──────────────────────────────────────╯
+    screen.text(
+      bx, cy + 2,
+      BOX.rounded.bl + BOX.rounded.h.repeat(boxW - 2) + BOX.rounded.br,
+      borde, boxW,
+    )
+
+    // la tarjeta entera es clicable (la fila de aire incluida)
+    zones.push({ index: i, x: bx + 1, y: cy, w: boxW - 2, h: CARD_H })
+  }
+
+  // --- footer: key hints (envueltos, nunca cortados) -----------------------
+  for (let l = 0; l < hintLines.length; l++) {
+    screen.text(bx + 3, by + boxH - 2 - (hintLines.length - 1 - l), hintLines[l], {
+      fg: p.shortcut,
+      bg: p.bg,
+    }, boxW - 6)
+  }
+  return zones
+}
+
+/**
  * Draws a centered overlay with an option list and scroll.
  * The overlay may carry `scrollTop` (topmost visible row); otherwise it is
  * computed to keep `index` in view.
@@ -73,6 +189,8 @@ export function renderOverlay(screen, t, overlay, width, height) {
   if (overlay.type === 'ws-rename' || overlay.type === 'connect-key') {
     return renderRename(screen, t, overlay, width, height)
   }
+  // rows as cards (the provider menu): one card per company, with its color
+  if (overlay.cards) return renderCards(screen, t, overlay, width, height)
   const all = overlay.items || []
 
   const boxW = Math.min(width - 4, Math.max(44, overlay.minWidth || 46))

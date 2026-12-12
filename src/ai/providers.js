@@ -29,14 +29,16 @@ export const PROVIDERS = [
     id: 'nvidia',
     name: 'NVIDIA NIM',
     desc: 'build.nvidia.com',
+    // el color típico de la empresa: pinta sus tarjetas y su tree
+    color: '#76b900',
     ready: true,
     modelsUrl: 'https://integrate.api.nvidia.com/v1/models',
     chatUrl: 'https://integrate.api.nvidia.com/v1/chat/completions',
   },
-  { id: 'gemini', name: 'Google Gemini', desc: 'aistudio.google.com', ready: false },
-  { id: 'openrouter', name: 'OpenRouter', desc: 'openrouter.ai', ready: false },
-  { id: 'groq', name: 'Groq', desc: 'console.groq.com', ready: false },
-  { id: 'together', name: 'Together AI', desc: 'api.together.ai', ready: false },
+  { id: 'gemini', name: 'Google Gemini', desc: 'aistudio.google.com', color: '#4285f4', ready: false },
+  { id: 'openrouter', name: 'OpenRouter', desc: 'openrouter.ai', color: '#646ecb', ready: false },
+  { id: 'groq', name: 'Groq', desc: 'console.groq.com', color: '#f55036', ready: false },
+  { id: 'together', name: 'Together AI', desc: 'api.together.ai', color: '#7c5cff', ready: false },
 ]
 
 export const providerById = (id) => PROVIDERS.find((p) => p.id === String(id || '')) || null

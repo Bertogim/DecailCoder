@@ -1620,21 +1620,31 @@ export class App {
     const items = PROVIDERS.map((p) => {
       const key = apiKeyOf(p.id)
       const found = this.detectedModels.filter((m) => m.provider === p.id)
-      const desc = !p.ready
+      const estado = !p.ready
         ? 'coming soon'
         : key
           ? `connected · ${found.length} models`
           : 'needs an API key'
+      // what enter does on this card
+      const accion = !p.ready
+        ? 'not connectable yet'
+        : key
+          ? '⏎ choose a model'
+          : '⏎ connect'
       return {
         id: p.id,
         label: p.name,
-        desc,
+        estado,
+        desc: `${p.desc} · ${accion}`,
+        // the typical color of the company: it paints its card
+        color: p.color,
         // a ✓ marks the connected ones, on the right of the row
         shortcut: key ? '✓' : '',
         ready: p.ready,
       }
     })
-    return { type: 'connect', minWidth: 54, index, scrollTop: 0, items }
+    // cards: one per provider, with the color of each company
+    return { type: 'connect', minWidth: 54, cards: true, index, scrollTop: 0, items }
   }
 
   /** ⏎ (or a click) on a row of the provider menu */
