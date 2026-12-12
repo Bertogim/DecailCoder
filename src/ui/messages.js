@@ -414,6 +414,13 @@ function renderAssistantMessage(msg, t, width, chat) {
       for (const line of mdBlocks(part.text, t, width - 2, base, 2)) {
         out.push(line)
       }
+    } else if (part.type === 'reason') {
+      // el pensamiento del modelo: aparte, dimido y en cursiva, con su 🧠
+      const estilo = { fg: t.msgAssistant.em, italic: true, dim: true }
+      out.push([S('  ', base), S('🧠 ', estilo), S('pensando…', estilo)])
+      for (const line of mdBlocks(part.text || '', t, width - 6, estilo, 6)) {
+        out.push([S('     ', base), ...line.map(([txt, st]) => S(txt, st))])
+      }
     } else if (part.type === 'tool') {
       out.push(...renderTool(part, t, width, base))
     } else if (part.type === 'diff') {

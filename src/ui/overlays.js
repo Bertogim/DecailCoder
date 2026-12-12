@@ -44,13 +44,13 @@ function hintOf(overlay) {
   if (overlay.type === 'workspaces') return ' ↑↓ move   ⏎ switch   r rename   c color   p path   x close   esc exit '
   if (overlay.type === 'msg-actions') return ' ↑↓ move   ⏎ apply   esc cancel '
   if (overlay.type === 'connect-actions') return ' ↑↓ move   ⏎ choose   esc cancel '
-  if (overlay.type === 'fav-models') return ' ↑↓ move   ⏎ choose   esc keep the current one '
   if (overlay.type === 'agents') return ' ↑↓ move   ⏎ choose   esc close '
+  if (overlay.type === 'think-variants') return ' ↑↓ move   ⏎ choose   esc close '
   if (overlay.type === 'connect') return ' ↑↓ move   ⏎ connect   d disconnect   esc close '
   if (overlay.type === 'models') {
     // buscando: lo que se puede hacer es elegir o limpiar la búsqueda
     if (String(overlay.query?.value || '')) return ' ↑↓ move   ⏎ choose   esc clear the search '
-    return ' ↑↓ move   ⏎ unfold / choose   f fav   esc close '
+    return ' ↑↓ move   ⏎ unfold / choose   f fav   d def   esc close '
   }
   return ' ↑↓ move   ⏎ select   esc close '
 }
@@ -216,13 +216,13 @@ export function renderOverlay(screen, t, overlay, width, height) {
                     ? 'message'
                     : overlay.type === 'agents'
                   ? 'agents'
+                  : overlay.type === 'think-variants'
+                    ? `how much ${overlay.model || 'the model'} thinks`
                   : overlay.type === 'connect'
                     ? 'connect a provider'
                     : overlay.type === 'connect-actions'
                       ? 'this provider'
-                      : overlay.type === 'fav-models'
-                      ? overlay.title || 'which model'
-                      : overlay.title || 'picker'
+                        : overlay.title || 'picker'
 
   // --- top row: ╭ title ─ path ─ n ▾ ╮ (exact width) -----------------------
   const path_ = overlay.path ? ` ${truncate(overlay.path, Math.floor(boxW * 0.5))} ` : ''
@@ -330,23 +330,29 @@ export function renderOverlay(screen, t, overlay, width, height) {
     }
     screen.text(bx + (it.color ? 7 : 5) + indent, rowY, it.label,
       { fg, bg: rowBg, bold: selected || !!it.group }, labelW)
-    // a shortcut on the right (the ✓ of the current model, a ★...) and, after it,
-    // the bright V of a model that SEES: with the row marked it reads "visión"
+    // what goes on the right of the row, from left to right: the plain marks
+    // (the ✓ of the model in use, the ◆ of the default), the YELLOW ★ of a
+    // favorite (it is the one you chose on purpose: it is painted warm), and
+    // the bright V of a model that SEES (which reads "visión" when marked)
+    const marcas = String(it.shortcut || '')
+    const otras = marcas.replace('★', '').trim()
+    const estrella = marcas.includes('★') ? '★' : ''
     const vision = it.vision ? (selected ? ' visión' : ' V') : ''
-    if (it.shortcut) {
-      screen.text(
-        bx + rightEdge - strWidth(it.shortcut) - (vision ? strWidth(vision) + 1 : 0),
-        rowY, it.shortcut,
-        { fg: selected ? p.selected : p.shortcut, bg: rowBg },
-      )
+    const cachos = []
+    if (otras) cachos.push({ txt: otras, fg: selected ? p.selected : p.shortcut })
+    if (estrella) cachos.push({ txt: estrella, fg: selected ? p.selected : t.msgAssistant.em, bold: true })
+    if (vision) cachos.push({ txt: vision, fg: selected ? p.selected : t.info.accent, bold: true })
+    // se pintan de derecha a izquierda, con un aire entre cada una
+    let xDer = bx + rightEdge
+    for (let k = cachos.length - 1; k >= 0; k--) {
+      const c = cachos[k]
+      const w = strWidth(c.txt)
+      xDer -= w
+      screen.text(xDer, rowY, c.txt, { fg: c.fg, bg: rowBg, bold: !!c.bold }, w)
+      xDer -= 1
     }
     if (vision) {
-      // the V of vision: bright (the accent of the theme) and bold
-      screen.text(bx + rightEdge - strWidth(vision), rowY, vision, {
-        fg: selected ? p.selected : t.info.accent,
-        bg: rowBg,
-        bold: true,
-      }, strWidth(vision))
+      // (la V ya se pintó arriba, con las demás marcas)
     }
     // the description starts on the same row and continues on the ones below
     for (let l = 0; l < descLines.length; l++) {

@@ -40,6 +40,14 @@ export function diffPart(file, added, removed, lines = []) {
  * the user (a "switched model to…"): they are painted like any other system
  * message, but they do not travel to the model as context.
  */
+/**
+ * The THINKING of a model that reasons: it streams apart from the answer and
+ * is painted dimmed, before the answer itself. Not every model sends it.
+ */
+export function reasonPart(text = '') {
+  return { type: 'reason', text }
+}
+
 export function systemPart(text, level = 'info', api = true) {
   return { type: 'system', text, level, api }
 }

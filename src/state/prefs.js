@@ -24,6 +24,8 @@ export function prefsVacios() {
     favorites: [],
     // the most recent ones, most recent first (5 at most)
     recents: [],
+    // THE default model: the one every new chat starts with (only one)
+    default: [],
   }
 }
 

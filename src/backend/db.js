@@ -291,6 +291,7 @@ export function emptyState() {
     agent: 'build',
     provider: 'decail',
     model: 'decail-1',
+    think: 'none',
     cwd: null,
     theme: null,
     activeWorkspace: null,
@@ -317,7 +318,7 @@ export function applyEvent(state, ev) {
   switch (ev.t) {
     case 'meta':
       Object.assign(state, {
-        agent: ev.agent, provider: ev.provider, model: ev.model, cwd: ev.cwd,
+        agent: ev.agent, provider: ev.provider, model: ev.model, think: ev.think, cwd: ev.cwd,
         theme: ev.theme, activeWorkspace: ev.activeWorkspace, activeId: ev.activeId,
         workspaces: ev.workspaces || [], pending: ev.pending || [],
         ready: ev.ready || [],
@@ -374,6 +375,7 @@ export function hydrateStore(store, state) {
   store.agent = state.agent || store.agent
   store.provider = state.provider || store.provider
   store.model = state.model || store.model
+  if (state.think) store.think = state.think
   if (state.cwd) store.cwd = state.cwd
   if (state.theme) store.theme = getThemeGuard(state.theme)
   if (Array.isArray(state.workspaces)) store.workspaces = state.workspaces.map((w) => ({ ...w }))

@@ -70,3 +70,10 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 - [x] 28. soporte de imágenes: si pegas una, sale como [Image 1] en la caja y viaja con el mensaje (⌃V lee la imagen del portapapeles, la marca como [Image N] y la manda al API como parte `image_url`; si el modelo no ve, avisa y no la manda)
 - [x] 29. al cambiar de modelo con una respuesta en curso, se interrumpe y queda un mensaje del sistema en el chat ("switched model to … — the answer in course was interrupted"), no solo el textito de la barra de estado
 - [x] 30. que los favoritos y los recientes se guarden (viven en prefs.json de la carpeta de datos: no dependen del backend; comprobado entre sesiones) y daemon reinicializado (parado: el siguiente arranque estrena el código nuevo)
+
+## Ajustes de modelo
+
+- [x] 31. Quita el selector de modelo en chat nuevo y vuelve a meter el default, pero SOLO para un modelo: ese se pone en el chat nuevo (el picker deja de preguntar en cada chat; `d` marca ◆ el modelo por defecto —uno solo, marcar otro lo reemplaza— y cada chat nuevo arranca con él y lo dice)
+- [x] 32. `think` si el modelo se pone a pensar y `variants` (none/low/medium/high) si existen, pero sin forzar: el chip ● think aparece solo si el modelo piensa (r1, qwq, magistral, gpt-oss, glm, kimi, nemotron, reasoning…), su selector abre none/low/medium/high, el nivel viaja al API (`chat_template_kwargs.thinking` + `reasoning_effort`) y el pensamiento que llega aparte se pinta con su 🧠 antes de la respuesta
+- [x] 33. Que la ★ de favorito esté pintada de amarillo en cualquier lista (en el picker y donde aparezca: el ★ va en el color em del tema, en negrita)
+- [x] 34. Un flag en los tests para probar contra la API real, preguntando permiso al usuario y sin usarse por defecto (`DECAIL_TEST_REAL_API=1 node scripts/test.js`: pregunta sí/no por la terminal, lee la clave de la carpeta real y gasta de verdad; sin el flag, o si no hay terminal o el usuario dice que no, no se toca la red)

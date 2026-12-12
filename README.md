@@ -15,6 +15,7 @@ node bin/deca.js backend stop    # stop the background backend
 node bin/deca.js                 # /connect: talk to a real model (NVIDIA)
 npm test                         # 150 TUI + 13 daemon + 16 db tests
 node scripts/render-test.js --overlay=themes   # see one frame without a TTY
+DECAIL_TEST_REAL_API=1 node scripts/test.js    # against the REAL api: it asks first
 ```
 
 ---

@@ -41,7 +41,7 @@ const STORE_DATA_METHODS = new Set([
  */
 const STORE_PROP_METHODS = new Set(['setModel'])
 /** Store properties that MUTATE data (the rest are view state: they stay) */
-const STORE_DATA_PROPS = new Set(['provider', 'model', 'activeWorkspace', 'activeId'])
+const STORE_DATA_PROPS = new Set(['provider', 'model', 'think', 'activeWorkspace', 'activeId'])
 /** Chat methods that mutate data */
 const CHAT_DATA_METHODS = new Set(['user', 'assistant', 'system', 'notice', 'clear', 'revertTo'])
 /** Chat properties that mutate data */

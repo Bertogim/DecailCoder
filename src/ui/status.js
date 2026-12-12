@@ -55,10 +55,12 @@ function chipWidth(label) {
 
 /**
  * Bottom information bar.
- * @param {object} state {provider, model, mode, modeColor, cwd, context,
- *   tokens, right, hoverChip, heldChip} hoverChip/heldChip = 'model'|'mode'
+ * @param {object} state {provider, model, mode, modeColor, think, cwd, uso,
+ *   hoverChip, heldChip} hoverChip/heldChip = 'model'|'mode'|'think'.
+ *   `think` is the level of thinking of the model in use, and it only appears
+ *   when the model actually thinks: nothing is forced on one that does not.
  *   (the workspace does NOT go here: it is already in the tab bar, up there)
- * @returns {Array<{id:'model'|'mode', x, y, w}>} clickable zones of the chips
+ * @returns {Array<{id:'model'|'mode'|'think', x, y, w}>} clickable zones
  */
 export function renderFooter(screen, t, rect, state = {}) {
   const { x, y, w, h } = rect
@@ -102,7 +104,16 @@ export function renderFooter(screen, t, rect, state = {}) {
   )
   zones.push({ id: 'mode', x: modeX, y, w: strWidth(`${t.glyphs.arrow} ${mode}`) + 3 })
 
-  // --- environment data, well spaced --------------------------------------
+  // --- think chip: only for a model that THINKS ----------------------------
+  // none = off; low/medium/high = how much it thinks before answering
+  if (state.think) {
+    col += 1
+    const thinkX = col
+    const nivel = String(state.think)
+    const etiqueta = `${t.glyphs.dot} think ${nivel}`
+    col += chip(screen, col, y, etiqueta, t, { fg: t.info.mode, bg: t.footer.bg }, moodOf('think'))
+    zones.push({ id: 'think', x: thinkX, y, w: strWidth(etiqueta) + 3 })
+  }
   // the path and the context used (234K/1M) are ALWAYS there: on a narrow
   // terminal the PATH is the one that shortens, never the usage
   const sep = '   ·   '

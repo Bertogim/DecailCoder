@@ -31,7 +31,7 @@ const CALLABLE_STORE = new Set([
 const CALLABLE_CHAT = new Set(['user', 'assistant', 'system', 'notice', 'clear', 'revertTo'])
 
 /** Store properties a frontend may set over the socket (the rest are its own) */
-const SETTABLE_STORE = new Set(['provider', 'model', 'activeWorkspace', 'activeId'])
+const SETTABLE_STORE = new Set(['provider', 'model', 'think', 'activeWorkspace', 'activeId'])
 /** Chat properties a frontend may set over the socket */
 const SETTABLE_CHAT = new Set(['title', 'agent', 'model'])
 

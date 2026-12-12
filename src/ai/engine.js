@@ -15,7 +15,8 @@
 // ---------------------------------------------------------------------------
 
 import { runTurn as fakeRunTurn } from './fake.js'
-import { apiKeyOf, providerById, streamChat, esModeloVision } from './providers.js'
+import { apiKeyOf, providerById, streamChat, esModeloVision, modoPiensa } from './providers.js'
+import { reasonPart } from '../state/chat.js'
 
 /** Local provider: no key, no network: the simulated engine */
 export const LOCAL_PROVIDER = 'decail'
@@ -87,18 +88,32 @@ function messagesOf(chat, vision = true) {
  * A real turn over the network: the answer streams into a text part of the
  * chat, chunk by chunk, exactly as the simulated engine does.
  */
-async function providerTurn(chat, userText, ctx, token, { provider, key, model, imgs = [] }) {
+async function providerTurn(chat, userText, ctx, token, { provider, key, model, imgs = [], think = 'none' }) {
   const name = `${provider}/${model}`
   ctx.setStatus(imgs.length ? `asking ${name} with an image…` : `asking ${name}…`, 'run')
   try {
     const msg = chat.assistant('')
     const part = msg.parts[0]
+    // a model that THINKS sends its reasoning apart: it goes in its own part,
+    // dimmed, before the answer (only if it actually sends it)
+    let razona = null
     await streamChat({
       provider,
       key,
       model,
+      think,
       messages: messagesOf(chat, esModeloVision(model)),
       signal: token.ctrl.signal,
+      onReasoning: (piece) => {
+        if (!razona) {
+          razona = reasonPart()
+          msg.parts.splice(0, 0, razona) // el pensamiento va ANTES de la respuesta
+          part.text = part.text // (la parte de texto sigue siendo la de responder)
+        }
+        razona.text += piece
+        ctx.setStatus(`thinking (${name})…`, 'run')
+        ctx.emit()
+      },
       onChunk: (piece) => {
         part.text += piece
         ctx.emit()
@@ -136,6 +151,8 @@ export function routerEngine({ getStore } = {}) {
           key,
           model: st?.model,
           imgs,
+          // cuánto piensa: solo si el modelo piensa (si no, nada)
+          think: modoPiensa(st?.model) ? st?.think || 'none' : 'none',
         })
       }
       // no real one connected: the simulated engine answers, as always

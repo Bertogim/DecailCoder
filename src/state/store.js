@@ -11,6 +11,9 @@ export const WORKSPACE_COLORS = [
   '#5ecbf0', '#e08ce0', '#9ddb5a', '#f79e6a', '#8ea2ff',
 ]
 
+/** How much a model that THINKS thinks: off, and then the levels, low to high */
+export const THINK_LEVELS = ['none', 'low', 'medium', 'high']
+
 let wsCounter = 0
 
 export class Store {
@@ -21,6 +24,9 @@ export class Store {
     this.agent = 'build'      // build | plan
     this.provider = 'decail'  // shown at the bottom: provider/model
     this.model = 'decail-1'
+    // thinking of the models that do: none | low | medium | high (a model
+    // that does not think keeps it at none: nothing is forced)
+    this.think = 'none'
     this.overlay = null
     this.cwd = process.cwd()
     this.listeners = new Set()
@@ -274,6 +280,15 @@ export class Store {
   setAgent(agent) {
     this.agent = agent
     this.emit('agent')
+  }
+
+  /**
+   * How much the model THINKS (none | low | medium | high). A model that does
+   * not think keeps it at none: the control is only shown when it applies.
+   */
+  setThink(level) {
+    this.think = THINK_LEVELS.includes(level) ? level : 'none'
+    this.emit('think')
   }
 
   /**

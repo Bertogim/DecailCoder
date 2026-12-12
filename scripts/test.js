@@ -18,7 +18,7 @@ import { themeNames, themes } from '../themes/index.js'
 import { mdInline, mdBlocks } from '../src/ui/messages.js'
 import { savePrefs, prefsVacios } from '../src/state/prefs.js'
 import { helpItems } from '../src/commands.js'
-import { apiKeyOf, forgetApiKey, setFetchImpl, saveApiKey } from '../src/ai/providers.js'
+import { apiKeyOf, forgetApiKey, setFetchImpl, saveApiKey, listModels, esModeloDeTexto } from '../src/ai/providers.js'
 import { styleToSgr } from '../src/core/ansi.js'
 import { setClipboardReader, setClipboardImageReader } from '../src/core/clipboard.js'
 
@@ -2368,6 +2368,8 @@ let lastChatBody = null
 let apiFail = false
 // el API tarda en contestar (para probar el turno en curso)
 let apiLento = false
+// el API manda reasoning_content aparte (un modelo que piensa)
+let apiRazona = false
 
 const fakeFetch = async (url, init = {}) => {
   const u = String(url)
@@ -2386,13 +2388,24 @@ const fakeFetch = async (url, init = {}) => {
     }
     lastChatBody = JSON.parse(init.body)
     const enc = new TextEncoder()
-    let sent = false
+    let enviados = 0
+    const eventos = apiRazona
+      ? [
+        'data: {"choices":[{"delta":{"reasoning_content":"estoy pensando"}}]}\n\n',
+        'data: {"choices":[{"delta":{"reasoning_content":" un poco más"}}]}\n\n',
+        ...API_SSE.split('\n\n').filter(Boolean).map((t) => t + '\n\n'),
+        'data: [DONE]\n\n',
+      ]
+      : [API_SSE, 'data: [DONE]\n\n']
     return {
       ok: true,
       status: 200,
       body: {
         getReader: () => ({
-          read: async () => (sent ? { done: true } : ((sent = true), { done: false, value: enc.encode(API_SSE) })),
+          read: async () =>
+            enviados < eventos.length
+              ? { done: false, value: enc.encode(eventos[enviados++]) }
+              : { done: true },
         }),
       },
     }
@@ -2780,45 +2793,33 @@ await okAsync('favorites and the 5 most recent come first, and unfolded', async 
   app2.destroy()
 })
 
-await okAsync('the favorites show up in a new chat (to choose among them)', async () => {
+await okAsync('one default model: every new chat starts with it', async () => {
   savePrefs(prefsVacios()) // máquina limpia
   const app = makeApp()
   await app.start()
   forgetApiKey('nvidia')
   saveApiKey('nvidia', 'nvapi-test-123')
   await app.detectModels()
-  // sin favoritos: un chat nuevo no pregunta nada
-  await type(app, '\x14')
-  assert.equal(app.store.overlay, null, 'sin favoritos no hay nada que elegir')
-  // los marco desde el picker (f)
+  // d sobre la fila marcada: EL modelo por defecto (uno solo)
   await type(app, '\x04')
   const ov = app.store.overlay
   ov.index = ov.items.findIndex((i) => i.group && i.provider === 'nvidia')
   await type(app, '\r')
-  await type(app, 'f')
-  assert.deepEqual(app.prefs.favorites, ['nvidia/meta/llama-3.3-70b-instruct'])
+  await type(app, 'd')
+  assert.deepEqual(app.prefs.default, ['nvidia/meta/llama-3.3-70b-instruct'], 'marcado')
+  assert.ok(app.store.overlay.items.some((i) => i.shortcut?.includes('◆')), 'con su diamante')
   await type(app, '\x1b')
-  // chat nuevo: los favoritos aparecen para elegir
-  await type(app, '\x14')
-  assert.equal(app.store.overlay?.type, 'fav-models', 'los favoritos aparecen')
-  assert.equal(app.store.overlay.items.length, 1, 'con el que hay')
-  assert.equal(app.store.overlay.items[0].label, 'meta/llama-3.3-70b-instruct')
-  assert.equal(app.store.overlay.items[0].shortcut, 'NVIDIA NIM', 'y de quién es')
-  await type(app, '\r')
-  assert.equal(app.store.model, 'meta/llama-3.3-70b-instruct', 'el elegido')
-  assert.equal(app.store.overlay, null, 'y se cierra')
-  // con dos: elige entre los dos
-  app.prefs.favorites.push('nvidia/nvidia/llama-3.1-nemotron-70b-instruct')
-  savePrefs(app.prefs)
-  await type(app, '\x14')
-  assert.equal(app.store.overlay.items.length, 2, 'con los dos favoritos')
-  await type(app, '\x1b[B\r') // el segundo
-  assert.equal(app.store.model, 'nvidia/llama-3.1-nemotron-70b-instruct', 'el elegido')
-  // y esc se queda con el que tenía el chat
-  await type(app, '\x14')
-  await type(app, '\x1b')
-  assert.equal(app.store.overlay, null, 'esc cierra')
-  assert.equal(app.store.model, 'nvidia/llama-3.1-nemotron-70b-instruct', 'sin cambiar el modelo')
+  // un chat nuevo se queda con él y lo dice
+  await type(app, '\x14') // ctrl+t
+  assert.equal(app.store.model, 'meta/llama-3.3-70b-instruct', 'se aplica solo')
+  const aviso = app.store.active.messages.at(-1)
+  assert.match(aviso.parts[0].text, /^switched model to /, 'y queda dicho en el chat')
+  // marcar otro lo REEMPLAZA: solo hay uno
+  await type(app, '\x04')
+  const ov2 = app.store.overlay
+  ov2.index = ov2.items.findIndex((i) => i.id === 'nvidia/llama-3.1-nemotron-70b-instruct')
+  await type(app, 'd')
+  assert.deepEqual(app.prefs.default, ['nvidia/nvidia/llama-3.1-nemotron-70b-instruct'], 'reemplazado')
   forgetApiKey('nvidia')
   app.destroy()
 })
@@ -3039,6 +3040,93 @@ await okAsync('favorites and recents are kept on disk (another session sees them
   assert.deepEqual(app2.prefs.recents, ['decail/decail-1'], 'y los recientes se guardan')
   app2.destroy()
   salir()
+})
+
+await okAsync('the think chip only appears on a model that thinks', async () => {
+  savePrefs(prefsVacios())
+  apiExtra.push(
+    { id: 'qwen/qwq-32b-preview', owned_by: 'qwen' },
+    { id: 'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning', owned_by: 'nvidia' },
+  )
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.detectModels()
+  // qwen/qwq piensa: chip think
+  await type(app, '/model qwen/qwq-32b-preview\r')
+  assert.ok(app.footerZones.some((z) => z.id === 'think'), 'the think chip is there')
+  assert.ok(app.screen.toPlain().at(-1).includes('think none'), 'at none by default')
+  // y se elige el nivel desde el chip
+  const chip = app.footerZones.find((z) => z.id === 'think')
+  const fy = app.currentLayout().footer.y
+  await type(app, `\x1b[<0;${chip.x + 4};${fy + 1}M`)
+  await type(app, `\x1b[<0;${chip.x + 4};${fy + 1}m`)
+  assert.equal(app.store.overlay?.type, 'think-variants', 'opens the variants')
+  assert.deepEqual(app.store.overlay.items.map((i) => i.id), ['none', 'low', 'medium', 'high'])
+  await type(app, '\x1b[B\r') // low
+  assert.equal(app.store.think, 'low', 'el nivel queda puesto')
+  assert.ok(app.screen.toPlain().at(-1).includes('think low'), 'y se ve en la barra')
+  // un modelo que NO piensa: ni chip, y no se fuerza nada
+  await type(app, '/model meta/llama-3.3-70b-instruct\r')
+  assert.ok(!app.footerZones.some((z) => z.id === 'think'), 'no chip for one that does not think')
+  // y el saturado de la familia nemotron sí que piensa: lleva su chip
+  await type(app, '/model nvidia/nemotron-3-nano-omni-30b-a3b-reasoning\r')
+  assert.ok(app.footerZones.some((z) => z.id === 'think'), 'el nemotron reasoning también')
+  apiExtra.length = 0
+  forgetApiKey('nvidia')
+  app.destroy()
+})
+
+await okAsync('the think level travels in the request (and off when none)', async () => {
+  apiExtra.push({ id: 'qwen/qwq-32b-preview', owned_by: 'qwen' })
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.detectModels()
+  await type(app, '/model qwen/qwq-32b-preview\r')
+  await type(app, 'piénsatelo\r')
+  await new Promise((r) => setTimeout(r, 400))
+  let cuerpo = lastChatBody
+  assert.deepEqual(cuerpo.chat_template_kwargs, { thinking: false }, 'at none: se le pide no pensar')
+  assert.equal(cuerpo.reasoning_effort, undefined, 'sin esfuerzo')
+  // con low: se pide pensar y el esfuerzo
+  await type(app, '\x04')
+  app.store.closeOverlay()
+  app.store.setThink('low')
+  await type(app, 'otra vez\r')
+  await new Promise((r) => setTimeout(r, 400))
+  cuerpo = lastChatBody
+  assert.deepEqual(cuerpo.chat_template_kwargs, { thinking: true })
+  assert.equal(cuerpo.reasoning_effort, 'low')
+  apiExtra.length = 0
+  forgetApiKey('nvidia')
+  app.destroy()
+})
+
+await okAsync('a model that thinks shows its thinking before the answer', async () => {
+  // el API manda reasoning_content aparte: se pinta dimido, con su 🧠
+  apiExtra.push({ id: 'qwen/qwq-32b-preview', owned_by: 'qwen' })
+  apiRazona = true
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.detectModels()
+  await type(app, '/model qwen/qwq-32b-preview\r')
+  await type(app, 'hola\r')
+  assert.ok(await waitFor(() => !app.store.active.busy, 5000), 'the answer arrives')
+  const respuesta = app.store.active.messages.filter((m) => m.role === 'assistant').at(-1)
+  const razona = respuesta.parts.find((p) => p.type === 'reason')
+  assert.ok(razona, 'the thinking has its own part')
+  assert.match(razona.text, /estoy pensando/, `with its text: ${razona.text}`)
+  app.render()
+  assert.ok(app.screen.toPlain().join('\n').includes('🧠'), 'and its 🧠 is painted')
+  apiRazona = false
+  apiExtra.length = 0
+  forgetApiKey('nvidia')
+  app.destroy()
 })
 
 await okAsync('an invalid key is not saved', async () => {
@@ -3711,6 +3799,85 @@ await okAsync('the rows of the message dialog are clickable', async () => {
   assert.equal(copied, 'review the tab bar renderer')
   app.destroy()
 })
+
+// ---------------------------------------------------------------------------
+// pruebas contra la API REAL: opcionales, y POR DEFECTO NO SE USAN
+//
+//   DECAIL_TEST_REAL_API=1 node scripts/test.js
+//
+// Toca la red de verdad y gasta de la clave guardada en esta máquina, así que
+// antes de nada PREGUNTA AL USUARIO: sin un sí explícito no se ejecuta ninguna.
+// (Y sin el flag, tampoco: esta sección ni se abre.)
+// ---------------------------------------------------------------------------
+
+const REAL = process.env.DECAIL_TEST_REAL_API === '1'
+
+/** Pregunta al usuario (por stdin, que es una terminal de verdad) */
+async function permisoDelUsuario(pregunta) {
+  if (!process.stdin.isTTY) return false // sin terminal no se puede preguntar
+  const { createInterface } = await import('node:readline')
+  const rl = createInterface({ input: process.stdin, output: process.stdout })
+  const resp = await new Promise((resolve) => rl.question(pregunta, resolve))
+  rl.close()
+  return /^s|^y|^si|^yes/i.test(String(resp).trim())
+}
+
+if (REAL) {
+  // estas pruebas usan la clave REAL: la carpeta de datos de la máquina, no la
+  // de los tests (donde vive una clave falsa)
+  const homeAntes = process.env.DECAIL_HOME
+  delete process.env.DECAIL_HOME
+  const clave = apiKeyOf('nvidia')
+  if (!clave) {
+    console.log('\napi real: no hay clave guardada — /connect primero, y nada se prueba')
+  } else if (!(await permisoDelUsuario(
+    '\napi real: las pruebas de abajo gastan de verdad de tu clave de nvidia. ¿Continuar? [s/N] ',
+  ))) {
+    console.log('\napi real: permiso denegado — no se toca la red')
+  } else {
+    console.log('\napi real: permiso dado (gasta de verdad)')
+    setFetchImpl(null) // el fetch de verdad, sin el falso de los tests
+    const appReal = makeApp()
+    await appReal.start()
+    forgetApiKey('nvidia')
+    saveApiKey('nvidia', clave)
+
+    await okAsync('real: lists the models of the key', async () => {
+      const encontrados = await listModels('nvidia', clave)
+      assert.ok(encontrados.length > 0, `the API answered with ${encontrados.length} models`)
+      const conTexto = encontrados.filter((m) => esModeloDeTexto(m.id))
+      assert.ok(conTexto.length > 0, `and at least ${conTexto.length} answer with text`)
+      console.log(`      (${conTexto.length} de texto, de ${encontrados.length})`)
+    })
+
+    await okAsync('real: a streaming answer from a model of the key', async () => {
+      const encontrados = await listModels('nvidia', clave)
+      // el modelo se puede fijar con DECAIL_TEST_REAL_MODEL; por defecto, el
+      // primero de la lista que conteste con texto
+      const elegido =
+        process.env.DECAIL_TEST_REAL_MODEL || encontrados.filter((m) => esModeloDeTexto(m.id))[0]?.id
+      assert.ok(elegido, 'there is a model to ask')
+      appReal.store.setModel('nvidia', elegido)
+      appReal.buffer.value = 'di solo: ok'
+      await type(appReal, '\r')
+      assert.ok(await waitFor(() => !appReal.store.active.busy, 60000), 'the answer arrives')
+      const respuesta = appReal.store.active.messages.filter((m) => m.role === 'assistant').at(-1)
+      assert.ok(respuesta, 'there is an answer')
+      const texto = (respuesta.parts.find((p) => p.type === 'text') || {}).text || ''
+      assert.ok(texto.trim().length > 0, `and it has text: ${JSON.stringify(texto.slice(0, 60))}`)
+      // si el modelo piensa, su pensamiento llegó aparte (o no: no se fuerza)
+      const razona = respuesta.parts.find((p) => p.type === 'reason')
+      console.log(`      model ${elegido}${razona ? ' (con pensamiento)' : ''}: ${texto.trim().slice(0, 40)}`)
+    })
+
+    appReal.destroy()
+    // volver a la carpeta de tests
+    if (homeAntes === undefined) delete process.env.DECAIL_HOME
+    else process.env.DECAIL_HOME = homeAntes
+  }
+} else {
+  console.log('\napi real: no se usa (DECAIL_TEST_REAL_API=1 para preguntar antes y gastar de verdad)')
+}
 
 console.log(`\n${passed} passed, ${failed} failed\n`)
 if (failed) process.exitCode = 1

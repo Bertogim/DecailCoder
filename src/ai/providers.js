@@ -190,6 +190,19 @@ export function esModeloVision(id) {
   return VISION.test(String(id || ''))
 }
 
+/**
+ * And does it THINK? A reasoning model answers with its reasoning first
+ * (deepseek-r1, qwq, magistral, gpt-oss, glm, kimi, some nemotron...). The
+ * API of the list does not say so, so it is read from the id: when in doubt,
+ * the control is NOT offered (nothing is forced on a model that has nothing).
+ */
+const PIENSA = /(?:^|[-_/])(?:r1|qwq|magistral|gpt-oss|reasoning|thinking|glm|kimi|nemotron|openreasoning)(?:$|[-_/])/i
+
+/** Does this model id think (accept a think/variants control)? */
+export function modoPiensa(id) {
+  return PIENSA.test(String(id || ''))
+}
+
 // --- NVIDIA NIM -----------------------------------------------------------
 
 /** Error text of an answer that is not ok (the API sends {error:{message}}) */
@@ -227,18 +240,40 @@ export async function listModels(providerId, key) {
 
 /**
  * Chat completion with streaming (SSE). `onChunk(text)` is called with each
- * piece of the answer as it arrives; the promise resolves when it ends.
+ * piece of the answer as it arrives; `onReasoning(text)`, with the thinking of
+ * the models that THINK, when they send it apart. The promise resolves when it
+ * ends.
  * @param {object}   opts
  * @param {string}   opts.provider
  * @param {string}   opts.key
  * @param {string}   opts.model
  * @param {Array<{role,content}>} opts.messages
+ * @param {string}   [opts.think] none | low | medium | high (how much it thinks)
  * @param {(text:string)=>void} opts.onChunk
+ * @param {(text:string)=>void} [opts.onReasoning]
  * @param {AbortSignal} [opts.signal] interrupting the turn cuts the request
  */
 export async function streamChat(opts) {
   const p = providerById(opts.provider)
   if (!p || !p.ready) throw new Error(`provider not available: ${opts.provider}`)
+  // how much it thinks: none turns it off where it can be turned off, and the
+  // levels ask for that much (never forced on a model that does not think)
+  const nivel = String(opts.think || 'none')
+  const cuerpo = {
+    model: opts.model,
+    messages: opts.messages,
+    temperature: 0.6,
+    top_p: 0.7,
+    max_tokens: 1024,
+    stream: true,
+  }
+  if (nivel !== 'none') {
+    cuerpo.chat_template_kwargs = { thinking: true }
+    cuerpo.reasoning_effort = nivel
+  } else if (modoPiensa(opts.model)) {
+    // a model that thinks, at none: it is asked not to (if it can)
+    cuerpo.chat_template_kwargs = { thinking: false }
+  }
   const res = await http(p.chatUrl, {
     method: 'POST',
     headers: {
@@ -246,14 +281,7 @@ export async function streamChat(opts) {
       'Content-Type': 'application/json',
       Accept: 'text/event-stream',
     },
-    body: JSON.stringify({
-      model: opts.model,
-      messages: opts.messages,
-      temperature: 0.6,
-      top_p: 0.7,
-      max_tokens: 1024,
-      stream: true,
-    }),
+    body: JSON.stringify(cuerpo),
     signal: opts.signal,
   })
   if (!res.ok) throw new Error(await errorText(res))
@@ -275,7 +303,11 @@ export async function streamChat(opts) {
         if (payload && payload !== '[DONE]') {
           try {
             const json = JSON.parse(payload)
-            const piece = json?.choices?.[0]?.delta?.content
+            const delta = json?.choices?.[0]?.delta
+            const piece = delta?.content
+            // the thinking, when the model sends it apart from the answer
+            const razona = delta?.reasoning_content || delta?.reasoning
+            if (razona && opts.onReasoning) opts.onReasoning(String(razona))
             if (piece) opts.onChunk(String(piece))
           } catch {
             /* a half line: it arrives whole in the next read */

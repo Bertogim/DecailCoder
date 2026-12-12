@@ -12,12 +12,12 @@ import { renderMessages, renderPendingWindows, queuedWindowHeight, moveSelection
 import { renderInput, renderPopup, movePopup, scrollPopup, popupVisibleRows } from './ui/inputbox.js'
 import { renderStatus, renderFooter } from './ui/status.js'
 import { renderOverlay, moveOverlay, scrollOverlay } from './ui/overlays.js'
-import { Store, WORKSPACE_COLORS } from './state/store.js'
+import { Store, WORKSPACE_COLORS, THINK_LEVELS } from './state/store.js'
 import { TextBuffer } from './ui/editor.js'
 import { matchCommands, commands, runCommand, helpItems } from './commands.js'
 import { AGENTS, agentById, nextAgent } from './agents.js'
 import { fileTree } from './ai/fake.js'
-import { PROVIDERS, providerById, apiKeyOf, saveApiKey, forgetApiKey, listModels, esModeloVision } from './ai/providers.js'
+import { PROVIDERS, providerById, apiKeyOf, saveApiKey, forgetApiKey, listModels, esModeloVision, modoPiensa } from './ai/providers.js'
 import { themes } from '../themes/index.js'
 import {
   ENTER_ALT, EXIT_ALT, HIDE_CURSOR, SHOW_CURSOR, MOUSE_ON, MOUSE_OFF, BRACKET_PASTE_ON, BRACKET_PASTE_OFF,
@@ -32,7 +32,7 @@ import { dataPaths } from './state/paths.js'
 import { loadPrefs, savePrefs, toggleEn } from './state/prefs.js'
 
 /** Chips of the bottom bar (clickable: model picker / mode toggle) */
-const CHIPS = ['model', 'mode']
+const CHIPS = ['model', 'mode', 'think']
 /** Buttons of the pending windows (⧉ / ✓ / ✗) */
 const PENDING_BUTTONS = ['merge', 'confirm', 'cancel']
 
@@ -339,6 +339,8 @@ export class App {
       model: this.store.model,
       mode: this.store.agent,
       modeColor: this.store.agent === 'plan' ? t.info.plan : t.buttonToggle.onBg,
+      // think: solo si el modelo en uso piensa (si no, ni chip ni niveles)
+      think: modoPiensa(this.store.model) ? this.store.think || 'none' : '',
       // the theme and the workspace are not shown at the bottom (they are in
       // the tab bar and the CTRL+G picker); the path and the context used
       // (234K/1M) are ALWAYS there
@@ -1054,14 +1056,12 @@ export class App {
           this.connectPick((ov.items || [])[ov.index])
           return
         }
-        if (ov.type === 'fav-models') {
-          const item = (ov.items || [])[ov.index]
-          if (item?.modelo) this.elegirModelo(item.modelo)
-          this.store.closeOverlay()
-          return
-        }
         if (ov.type === 'agents') {
           this.agentPick((ov.items || [])[ov.index])
+          return
+        }
+        if (ov.type === 'think-variants') {
+          this.thinkPick((ov.items || [])[ov.index])
           return
         }
         if (ov.type === 'msg-actions') {
@@ -1287,10 +1287,45 @@ export class App {
   }
 
   /** Click on a chip of the bottom bar: the model chip opens the picker, the
-   * mode chip OPENS /agent: choosing a mode is not switched by accident */
+   * mode chip OPENS /agent, and the think chip opens its variants (a model
+   * that does not think has no chip: nothing is forced) */
   chipClick(id) {
     if (id === 'model') this.openModelPicker()
     else if (id === 'mode') this.openAgentPicker()
+    else if (id === 'think') this.openThinkPicker()
+  }
+
+  /** Picker of the thinking levels of the model in use (none/low/medium/high) */
+  openThinkPicker() {
+    if (!modoPiensa(this.store.model)) return
+    const items = THINK_LEVELS.map((nivel) => ({
+      id: nivel,
+      label: nivel,
+      desc:
+        nivel === 'none'
+          ? 'it answers straight, without thinking'
+          : nivel === 'low'
+            ? 'it thinks a little before answering'
+            : nivel === 'medium'
+              ? 'it thinks before answering'
+              : 'it thinks as much as it can',
+      shortcut: nivel === this.store.think ? '✓' : '',
+    }))
+    this.store.openOverlay({
+      type: 'think-variants',
+      minWidth: 46,
+      index: Math.max(0, THINK_LEVELS.indexOf(this.store.think)),
+      scrollTop: 0,
+      items,
+    })
+  }
+
+  /** ⏎ (or a click) on a row of the thinking levels */
+  thinkPick(item) {
+    if (!item || !item.id) return
+    this.store.setThink(item.id)
+    this.setStatus(`think ${this.store.think}`, 'ok')
+    this.store.closeOverlay()
   }
 
   newChat() {
@@ -1301,46 +1336,36 @@ export class App {
     this.mergeMode = false
     this.mergeSel.clear()
     this.setStatus('new chat', 'ok')
-    // los favoritos aparecen en el chat nuevo: a elegir con cuál se responde
-    this.favoritosEnChatNuevo()
+    // el chat nuevo se queda con el modelo por defecto (si hay uno marcado)
+    this.modeloPorDefecto()
     return chat
   }
 
   /**
-   * The FAVORITES show up in a new chat: with any, the chat asks which one to
-   * use (they are the ones you chose on purpose); with none, the current model
-   * stays, as always. Esc keeps the model the chat already had.
+   * The model of a NEW chat: the DEFAULT one, which is a single model (the one
+   * you marked with d in the picker). It is applied and the chat says so; with
+   * no default, the chat keeps the current model, as always.
    */
-  favoritosEnChatNuevo() {
-    const favs = this.prefs.favorites.map((c) => this.modelFind(c)).filter(Boolean)
-    if (!favs.length) return
-    this.store.openOverlay({
-      type: 'fav-models',
-      minWidth: 62,
-      // long labels (model ids): the label column takes almost the whole box
-      labelShare: 0.9,
-      title: 'which model for this chat',
-      index: 0,
-      scrollTop: 0,
-      items: favs.map((m) => {
-        const p = providerById(m.provider)
-        const marcas = [
-          p?.name || m.provider,
-          `${m.provider}/${m.id}` === `${this.store.provider}/${this.store.model}` ? '✓' : '',
-        ].filter(Boolean).join(' ')
-        return {
-          modelo: m,
-          provider: m.provider,
-          id: m.id,
-          label: m.id,
-          // the color of its company, like in the tree of the picker
-          color: p?.color,
-          // on the right: who serves it, and the ✓ of the one in use
-          shortcut: marcas,
-          vision: esModeloVision(m.id),
-        }
-      }),
-    })
+  modeloPorDefecto() {
+    const clave = this.prefs.default?.[0]
+    if (!clave) return
+    const m = this.modelFind(clave)
+    if (m) this.elegirModelo(m)
+  }
+
+  /** d over a row of the picker: THE default model (only one fits) */
+  modeloDefToggle(item) {
+    if (!item || !item.provider || !item.id) return
+    const clave = `${item.provider}/${item.id}`
+    const era = this.prefs.default?.[0] === clave
+    this.prefs.default = era ? [] : [clave]
+    savePrefs(this.prefs)
+    this.showToast(
+      era ? `${item.id} is not the default anymore` : `${item.id} is the default for the new chats`,
+      'ok',
+    )
+    const antes = this.store.overlay
+    if (antes?.type === 'models') this.store.openOverlay(this.modelsOverlay(antes.scrollTop || 0))
   }
 
   clearChat() {
@@ -1764,6 +1789,8 @@ export class App {
       // a vision model: the picker marks it with a bright V
       const marcas = [
         fav || this.prefs.favorites.includes(clave) ? '★' : '',
+        // ◆ marks THE default model: the one every new chat starts with
+        this.prefs.default?.[0] === clave ? '◆' : '',
         clave === actual ? '✓' : '',
       ].filter(Boolean).join(' ')
       return {
@@ -2513,12 +2540,9 @@ export class App {
     if (ov.type === 'models' && (ev.name === 'f' || ev.text === 'f')) {
       return this.modeloFavToggle(items[ov.index])
     }
-    // the favorites of a new chat: ⏎ chooses that model
-    if (ov.type === 'fav-models' && ev.name === 'enter') {
-      const item = items[ov.index]
-      if (item?.modelo) this.elegirModelo(item.modelo)
-      this.store.closeOverlay()
-      return
+    // in the model picker: d marks it as THE default for the new chats
+    if (ov.type === 'models' && (ev.name === 'd' || ev.text === 'd')) {
+      return this.modeloDefToggle(items[ov.index])
     }
     // in the workspace picker: r rename · c color · p path · x close the selected one
     if (ov.type === 'workspaces') {
@@ -2614,6 +2638,9 @@ export class App {
         if (ov.type === 'agents') {
           this.agentPick(items[ov.index])
           return
+        }
+        if (ov.type === 'think-variants') {
+          return this.thinkPick(items[ov.index])
         }
         if (ov.type === 'msg-actions') {
           this.msgActionRun(items[ov.index])
