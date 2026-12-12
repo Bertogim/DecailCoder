@@ -40,7 +40,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 ## /agent
 
 - [x] 18. En la parte de abajo, el agent te lleve a /agent, no cambie sin más; cada uno con su color en /agent (el chip de modo abre el picker de agentes; cada agente lleva su color en un cuadrado ■ en su fila)
-- [ ] 19. Abajo no diga el workspace (ya sale arriba)
+- [x] 19. Abajo no diga el workspace (ya sale arriba) (la barra de abajo se queda con modelo · modo · ruta · contexto · tokens; el workspace solo en la barra de pestañas)
 
 ## Ruta y contexto
 

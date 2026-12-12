@@ -326,7 +326,7 @@ export class App {
       modeColor: this.store.agent === 'plan' ? t.info.plan : t.buttonToggle.onBg,
       cwd: this.shortCwd(),
       // the theme is no longer shown at the bottom: it lives in the picker (CTRL+G)
-      workspace: this.store.workspace?.name,
+      // and the workspace is not either: it is already up there, in the tab bar
       // tokens/context come from the backend: it is the one that knows the chats
       context: this.backend.usage.context ? Math.round(this.backend.usage.context) : undefined,
       tokens: this.backend.usage.tokens ? formatTokens(this.backend.usage.tokens) : '',

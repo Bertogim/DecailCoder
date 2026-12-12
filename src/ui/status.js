@@ -55,8 +55,9 @@ function chipWidth(label) {
 
 /**
  * Bottom information bar.
- * @param {object} state {provider, model, mode, modeColor, cwd, theme, context,
+ * @param {object} state {provider, model, mode, modeColor, cwd, context,
  *   tokens, right, hoverChip, heldChip} hoverChip/heldChip = 'model'|'mode'
+ *   (the workspace does NOT go here: it is already in the tab bar, up there)
  * @returns {Array<{id:'model'|'mode', x, y, w}>} clickable zones of the chips
  */
 export function renderFooter(screen, t, rect, state = {}) {
@@ -105,8 +106,6 @@ export function renderFooter(screen, t, rect, state = {}) {
   // they are added while they fit: on a narrow terminal they drop off
   const candidates = []
   if (state.cwd) candidates.push(state.cwd)
-  if (state.theme) candidates.push(state.theme)
-  if (state.workspace) candidates.push(state.workspace)
   if (state.context !== undefined && state.context !== null) candidates.push(`ctx ${state.context}%`)
   if (state.tokens) candidates.push(state.tokens)
 
