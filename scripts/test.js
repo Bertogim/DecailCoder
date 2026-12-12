@@ -2544,6 +2544,30 @@ await okAsync('the model picker is a tree: one unfoldable row per provider', asy
   app.destroy()
 })
 
+await okAsync('the answer carries the model that answered it', async () => {
+  // el chat adopta el modelo elegido: la cabecera de la respuesta ya no dice
+  // "decail-1" cuando responde un modelo real
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.detectModels()
+  await type(app, '/model nvidia/llama-3.1-nemotron-70b-instruct\r')
+  assert.equal(app.store.model, 'nvidia/llama-3.1-nemotron-70b-instruct')
+  assert.equal(app.store.active.model, 'nvidia/llama-3.1-nemotron-70b-instruct',
+    'the active chat adopts it')
+  await type(app, 'hola nvidia\r')
+  assert.ok(await waitFor(() => !app.store.active.busy, 5000), 'the answer arrives')
+  const head = app.screen.toPlain().find((l) => l.includes('llama-3.1-nemotron-70b'))
+  assert.ok(head && head.includes('build'), `the header says the model: ${JSON.stringify(head)}`)
+  // y un chat nuevo empieza con el modelo actual
+  await type(app, '\x14') // ctrl+t
+  assert.equal(app.store.active.model, 'nvidia/llama-3.1-nemotron-70b-instruct',
+    'a new chat starts with it')
+  forgetApiKey('nvidia')
+  app.destroy()
+})
+
 await okAsync('an invalid key is not saved', async () => {
   apiFail = true
   try {

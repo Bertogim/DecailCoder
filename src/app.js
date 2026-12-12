@@ -788,8 +788,7 @@ export class App {
       this.setStatus(`theme ${this.store.theme.name}`, 'ok')
     }
     if (ov.type === 'models' && this.modelBefore) {
-      this.store.provider = this.modelBefore.provider
-      this.store.model = this.modelBefore.model
+      this.store.setModel(this.modelBefore.provider, this.modelBefore.model)
       this.setStatus(`model ${this.store.provider}/${this.store.model}`, 'ok')
     }
     if (ov.type === 'cd') this.cdClose()
@@ -1666,8 +1665,7 @@ export class App {
     const m = typeof model === 'string' ? this.modelFind(model) : model
     // a row that is not a model ("+ connect") paints nothing
     if (!m || !m.provider || !m.id) return
-    this.store.provider = m.provider
-    this.store.model = m.id
+    this.store.setModel(m.provider, m.id)
     this.setStatus(`model ${m.provider}/${m.id}`, 'info')
   }
 
@@ -1791,8 +1789,7 @@ export class App {
         this.setStatus(`${p.name}: no models`, 'warn')
         return
       }
-      this.store.provider = providerId
-      this.store.model = found[0].id
+      this.store.setModel(providerId, found[0].id)
       this.showToast(`${p.name} connected — ${found.length} models`, 'ok')
       this.setStatus(`${p.name}: ${found.length} models`, 'ok')
       // connected: the next thing is choosing which model answers
@@ -1812,8 +1809,7 @@ export class App {
     forgetApiKey(providerId)
     this.detectedModels = this.detectedModels.filter((m) => m.provider !== providerId)
     // back to the local engine: no key, no network
-    this.store.provider = 'decail'
-    this.store.model = 'decail-1'
+    this.store.setModel('decail', 'decail-1')
     this.showToast(`${p.name} disconnected`, 'ok')
     this.setStatus(`${p.name} disconnected`, 'ok')
     this.store.openOverlay(this.connectOverlay())
@@ -2142,8 +2138,7 @@ export class App {
           this.setStatus(`theme ${this.store.theme.name}`, 'ok')
         }
         if (ov.type === 'models' && this.modelBefore) {
-          this.store.provider = this.modelBefore.provider
-          this.store.model = this.modelBefore.model
+          this.store.setModel(this.modelBefore.provider, this.modelBefore.model)
           this.setStatus(`model ${this.store.provider}/${this.store.model}`, 'ok')
         }
         if (ov.type === 'cd') this.cdClose()

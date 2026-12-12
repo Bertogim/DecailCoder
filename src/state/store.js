@@ -164,6 +164,9 @@ export class Store {
   newChat(opts) {
     const chat = new Chat(opts)
     chat.workspaceId = this.activeWorkspace
+    // a new chat starts with the model that is current NOW (the one that
+    // answers is written on each message: the header never lies)
+    chat.model = this.model
     this.chats.push(chat)
     this.activeId = chat.id
     this.followActive()
@@ -271,6 +274,19 @@ export class Store {
   setAgent(agent) {
     this.agent = agent
     this.emit('agent')
+  }
+
+  /**
+   * Changes the model (and its provider). The active chat adopts it: that is
+   * the name that goes on the NEXT answer (every message keeps the one it
+   * was generated with, so switching does not rewrite the past).
+   */
+  setModel(provider, id) {
+    this.provider = provider
+    this.model = id
+    const chat = this.active
+    if (chat) chat.model = id
+    this.emit('model')
   }
 
   // --- overlays -----------------------------------------------------------
