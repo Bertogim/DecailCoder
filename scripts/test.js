@@ -367,6 +367,36 @@ await okAsync('themes apply and switch', async () => {
 })
 
 console.log('\napp: interaction')
+await okAsync('the space bar types', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, 'hola mundo')
+  assert.equal(app.buffer.value, 'hola mundo', `the space types: ${JSON.stringify(app.buffer.value)}`)
+  await type(app, ' con espacios')
+  assert.equal(app.buffer.value, 'hola mundo con espacios')
+  // y también en los campos de los diálogos: la línea de path de /cd
+  await type(app, '\x15') // ctrl+u: deja la línea vacía
+  await type(app, '/cd\r')
+  const ov = app.store.overlay
+  assert.equal(ov.type, 'cd')
+  await type(app, '/tmp/deca ') // un espacio en la ruta
+  assert.ok(ov.edit, 'la línea de path se pone a editar')
+  assert.equal(ov.input.value, '/tmp/deca ', `el espacio queda en la ruta: ${JSON.stringify(ov.input.value)}`)
+  // el primero sale de editar, el segundo cierra (uno a uno: \x1b\x1b junto
+  // es ALT+escape, que el parser anuncia como un solo escape)
+  await type(app, '\x1b')
+  await type(app, '\x1b')
+  // y al renombrar un workspace
+  await type(app, '/workspace\r')
+  await type(app, 'r') // rename sobre el workspace activo
+  assert.equal(app.store.overlay?.type, 'ws-rename')
+  await type(app, 'mi espacio')
+  // el campo arranca con el nombre viejo y se edita: lo que importa es que el
+  // espacio se ha quedado dentro
+  assert.ok(app.store.overlay.input.value.endsWith('mi espacio'),
+    `con su espacio: ${JSON.stringify(app.store.overlay.input.value)}`)
+  app.destroy()
+})
 await okAsync('it sends a message and replies', async () => {
   const app = makeApp()
   await app.start()

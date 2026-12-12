@@ -451,6 +451,10 @@ export class App {
   }
 
   onKey(ev) {
+    // la barra espaciadora: el parser la anuncia como 'space', sin texto. Aquí
+    // ya es un carácter más, para que escriba donde se esté escribiendo (la
+    // caja del chat, la línea de path, un nombre, una API key).
+    if (ev.name === 'space' && !ev.ctrl && !ev.alt) ev = { ...ev, name: 'text', text: ' ' }
     const name = ev.name
 
     // ⌃V / ⌃⇧V: paste. It goes FIRST: with a dialog open (an API key, a name)
@@ -517,6 +521,8 @@ export class App {
         case 'u': {
           const cur = this.buffer.lines[this.buffer.cy]
           this.buffer.lines[this.buffer.cy] = cur.slice(this.buffer.cx)
+          // el cursor baja a 0: si no, se queda colgando más allá del texto
+          this.buffer.cx = 0
           return this.afterEdit()
         }
       }
@@ -2071,6 +2077,9 @@ export class App {
   }
 
   onOverlayKey(ev) {
+    // la barra espaciadora escribe su espacio también en los campos de los
+    // diálogos (la línea de path de /cd, un nombre, una API key)
+    if (ev.name === 'space' && !ev.ctrl && !ev.alt) ev = { ...ev, name: 'text', text: ' ' }
     const ov = this.store.overlay
     const items = ov.items || []
     // ⇧⏎ / ⌥⏎ / ^⏎ do nothing in a dialog (they must not close it)

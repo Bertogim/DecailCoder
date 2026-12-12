@@ -19,7 +19,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 - [x] 7. Placeholder del nombre del modelo cuando responde (el chat adopta el modelo elegido con `store.setModel`, y los chats nuevos empiezan con el actual: la cabecera de la respuesta dice qué modelo contestó de verdad)
 - [x] 8. Mensaje tipo "switched model to" en el chat al cambiar de modelo (aviso en el chat al elegirlo desde el picker, con /model, al conectar y al desconectar; es un notice: no viaja al API como contexto)
 - [x] 9. Filtrar los modelos que no son de texto (embeddings, rerank, clip, ocr, audio…: `esModeloDeTexto()` los descarta en `listModels`, antes de llegar al picker)
-- [ ] 10. La barra espaciadora no funciona en el chat
+- [x] 10. La barra espaciadora no funciona en el chat (el parser la anuncia como `space` sin texto: ahora escribe su espacio en la caja, en la línea de path de /cd, al renombrar y al pegar una API key; de paso, ⌃u ya no deja el cursor colgando)
 - [ ] 11. Los errores siempre con retry
 - [ ] 12. En una sesión nueva no salen los modelos de NVIDIA hasta darle en connect
 
