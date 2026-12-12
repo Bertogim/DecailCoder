@@ -16,6 +16,7 @@ import { planTabs } from '../src/ui/tabbar.js'
 import { WORKSPACE_COLORS } from '../src/state/store.js'
 import { themeNames, themes } from '../themes/index.js'
 import { mdInline, mdBlocks } from '../src/ui/messages.js'
+import { savePrefs, prefsVacios } from '../src/state/prefs.js'
 import { helpItems } from '../src/commands.js'
 import { apiKeyOf, forgetApiKey, setFetchImpl, saveApiKey } from '../src/ai/providers.js'
 import { styleToSgr } from '../src/core/ansi.js'
@@ -2170,6 +2171,7 @@ await okAsync('ctrl+c exits, ctrl+w closes the chat and ctrl+s lists sessions', 
 await okAsync('ctrl+d opens the model picker, with preview', async () => {
   // without a connected provider the picker has ONE option: the local engine
   // (the real ones appear when /connect detects them, see the section below)
+  savePrefs(prefsVacios()) // sin favoritos ni recientes de otros tests
   const app = makeApp()
   await app.start()
   await type(app, '\x04') // ctrl+d
@@ -2564,7 +2566,7 @@ await okAsync('the model picker is a tree: one unfoldable row per provider', asy
   const ov2 = app.store.overlay
   assert.equal(ov2.type, 'models', 'the picker does not close')
   assert.equal(ov2.items.find((i) => i.group && i.provider === 'nvidia').open, true, 'unfolded')
-  const hijos = ov2.items.filter((i) => i.depth === 1)
+  const hijos = ov2.items.filter((i) => i.grupo === 'nvidia')
   assert.ok(hijos.length === 2, `its two models are listed: ${hijos.length}`)
   assert.ok(hijos.every((i) => i.provider === 'nvidia'), 'under their provider')
   // the marker lands on the first model, and ⏎ chooses it
@@ -2690,6 +2692,46 @@ await okAsync('a new session already sees the models of a connected provider', a
   assert.equal(items.find((i) => i.group)?.shortcut, '2 models', 'con su cuenta')
   forgetApiKey('nvidia')
   app.destroy()
+})
+
+await okAsync('favorites and the 5 most recent come first, and unfolded', async () => {
+  savePrefs(prefsVacios()) // máquina limpia: los recientes de otros tests, fuera
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.detectModels()
+  await type(app, '/model nvidia/llama-3.1-nemotron-70b-instruct\r')
+  // los recientes: el modelo elegido entra, y el grupo va desplegado
+  await type(app, '\x04') // ctrl+d
+  let ov = app.store.overlay
+  const recientes = ov.items.find((i) => i.group && i.provider === 'recientes')
+  assert.ok(recientes, 'the recent group is there')
+  assert.equal(recientes.open, true, 'unfolded by default')
+  assert.match(recientes.shortcut, /^1 model$/, `with its count: ${recientes.shortcut}`)
+  assert.ok(ov.items.some((i) => i.grupo === 'recientes' && i.id === 'nvidia/llama-3.1-nemotron-70b-instruct'),
+    'the chosen one is inside')
+  // favoritos: f sobre la fila marcada
+  ov.index = ov.items.findIndex((i) => i.id === 'nvidia/llama-3.1-nemotron-70b-instruct')
+  await type(app, 'f')
+  ov = app.store.overlay
+  const favs = ov.items.find((i) => i.group && i.provider === 'favs')
+  assert.ok(favs, 'the favorites group appears')
+  assert.equal(favs.open, true, 'unfolded too')
+  assert.ok(ov.items.some((i) => i.grupo === 'favs' && i.shortcut.includes('★')),
+    'with its star')
+  // y se queda en disco: otra sesión los ve
+  const app2 = makeApp()
+  await app2.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app2.detectModels()
+  await type(app2, '\x04')
+  assert.ok(app2.store.overlay.items.some((i) => i.grupo === 'favs' && i.id === 'nvidia/llama-3.1-nemotron-70b-instruct'),
+    'the favorite comes back')
+  forgetApiKey('nvidia')
+  app.destroy()
+  app2.destroy()
 })
 
 await okAsync('an invalid key is not saved', async () => {

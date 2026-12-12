@@ -45,7 +45,7 @@ function hintOf(overlay) {
   if (overlay.type === 'msg-actions') return ' ↑↓ move   ⏎ apply   esc cancel '
   if (overlay.type === 'agents') return ' ↑↓ move   ⏎ choose   esc close '
   if (overlay.type === 'connect') return ' ↑↓ move   ⏎ connect   d disconnect   esc close '
-  if (overlay.type === 'models') return ' ↑↓ move   ⏎ unfold / choose   esc close '
+  if (overlay.type === 'models') return ' ↑↓ move   ⏎ unfold / choose   f fav   esc close '
   return ' ↑↓ move   ⏎ select   esc close '
 }
 

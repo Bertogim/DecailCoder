@@ -29,6 +29,7 @@ import { renderToasts } from './ui/toast.js'
 import { Backend } from './backend/index.js'
 import { listDirs, parentDir, shortPath, toAbsDir, isDir, baseName } from './state/fsdir.js'
 import { dataPaths } from './state/paths.js'
+import { loadPrefs, savePrefs, toggleEn } from './state/prefs.js'
 
 /** Chips of the bottom bar (clickable: model picker / mode toggle) */
 const CHIPS = ['model', 'mode']
@@ -115,6 +116,8 @@ export class App {
     this.detectedModels = []
     // groups unfolded in the model picker (the one in use is, by default)
     this.modeloGrupos = new Map()
+    // favorites, recents and defaults: the taste of the user, on disk
+    this.prefs = loadPrefs()
   }
 
   /** The backend's store (read it freely; the turns live on the other side) */
@@ -1563,11 +1566,12 @@ export class App {
     this.store.openOverlay(this.modelsOverlay())
   }
 
-  /** Is the group of this provider unfolded in the model picker? (the one in
-   * use is, by default: you see where you are) */
+  /** 'favs' and 'recent' are groups of the picker like any provider */
   modeloGrupoAbierto(prov) {
     const guardado = this.modeloGrupos.get(prov)
     if (guardado !== undefined) return guardado
+    // favorites and recent come UNFOLDED by default; the provider in use too
+    if (prov === 'favs' || prov === 'recientes') return true
     return prov === this.store.provider
   }
 
@@ -1582,27 +1586,102 @@ export class App {
     }
   }
 
+  /** f over a row of the picker: favorite (or stop being one), on disk */
+  modeloFavToggle(item) {
+    if (!item || !item.provider || !item.id) return
+    const clave = `${item.provider}/${item.id}`
+    const { lista, dentro } = toggleEn(this.prefs.favorites, clave)
+    this.prefs.favorites = lista
+    savePrefs(this.prefs)
+    this.showToast(dentro ? `${item.id} is a favorite` : `${item.id} is not a favorite anymore`, 'ok')
+    const antes = this.store.overlay
+    if (antes?.type === 'models') this.store.openOverlay(this.modelsOverlay(antes.scrollTop || 0))
+  }
+
+  /** The 5 most recent models (the chosen ones, most recent first) */
+  modelosRecientes() {
+    return this.prefs.recents.slice(0, 5)
+  }
+
   /**
-   * The model picker as a TREE: one unfoldable row per provider (with its
-   * color) and, underneath, its models. The local engine is a single model,
-   * so it is a plain row. At the bottom, the way to a provider that is not
-   * there yet.
+   * The model picker as a TREE. FIRST the favorites (unfolded, as they are
+   * few and chosen), THEN the 5 most recent ones ("recent", also unfolded),
+   * and then one unfoldable row per provider with its models inside. The
+   * local engine is a single model, so it is a plain row. At the very bottom,
+   * the way to a provider that is not there yet.
    * @param {number} scrollTop window to keep (rebuilding after a toggle)
-   * @param {string} [marcar] provider to leave marked (the one just toggled)
+   * @param {string} [marcar] group to leave marked (the one just toggled)
    */
   modelsOverlay(scrollTop = 0, marcar = null) {
+    const t = this.store.theme
     const list = this.modelItems()
     const actual = `${this.store.provider}/${this.store.model}`
+    const porId = new Map(list.map((m) => [`${m.provider}/${m.id}`, m]))
     const grupos = new Map()
     for (const m of list) {
       if (!grupos.has(m.provider)) grupos.set(m.provider, [])
       grupos.get(m.provider).push(m)
     }
 
+    /** a row of a model: with its color, the ✓ of the one in use and the ★ */
+    const filaModelo = (m, { grupo, depth, color, fav = false }) => {
+      const esActual = `${m.provider}/${m.id}` === actual
+      const marcas = [fav ? '★' : '', esActual ? '✓' : ''].filter(Boolean).join(' ')
+      return {
+        // the label is the id the API uses: it goes whole, with no
+        // description: the color and the indent already say whose it is
+        label: m.id,
+        provider: m.provider,
+        id: m.id,
+        // which group it appears under (a model can be in several)
+        grupo,
+        depth,
+        color,
+        shortcut: marcas,
+      }
+    }
+
+    /** a group header: ⏎ unfolds it, with the color of its own */
+    const filaGrupo = (clave, label, color, n) => ({
+      group: true,
+      open: this.modeloGrupoAbierto(clave),
+      provider: clave,
+      label,
+      color,
+      shortcut: `${n} ${n === 1 ? 'model' : 'models'}`,
+    })
+
     const items = []
     let filaActual = -1
     let filaMarca = -1
     let filaMarcaHijo = -1
+    const abrir = (clave, modelos, label, color) => {
+      if (clave === marcar) filaMarca = items.length
+      if (!modelos.length) return
+      items.push(filaGrupo(clave, label, color, modelos.length))
+      if (!this.modeloGrupoAbierto(clave)) return
+      for (const m of modelos) {
+        const esActual = `${m.provider}/${m.id}` === actual
+        if (esActual && filaActual === -1) filaActual = items.length
+        if (clave === marcar && filaMarcaHijo === -1) filaMarcaHijo = items.length
+        const claveM = `${m.provider}/${m.id}`
+        items.push(filaModelo(m, {
+          grupo: clave,
+          depth: 1,
+          color,
+          fav: this.prefs.favorites.includes(claveM),
+        }))
+      }
+    }
+
+    // --- favorites (first, and unfolded) ------------------------------------
+    const favs = this.prefs.favorites.map((c) => porId.get(c)).filter(Boolean)
+    abrir('favs', favs, 'favorites', t.msgAssistant.em)
+    // --- the 5 most recent ones ("recent", unfolded too) -------------------
+    const recientes = this.modelosRecientes().map((c) => porId.get(c)).filter(Boolean)
+    abrir('recientes', recientes, 'recent', t.info.accent)
+
+    // --- one group per provider, with its models inside ----------------------
     for (const [prov, modelos] of grupos) {
       const p = providerById(prov)
       if (prov === 'decail') {
@@ -1618,34 +1697,14 @@ export class App {
         }
         continue
       }
-      const abierto = this.modeloGrupoAbierto(prov)
       if (prov === marcar) filaMarca = items.length
-      items.push({
-        // a group header: ⏎ unfolds it, with the color of the company
-        group: true,
-        open: abierto,
-        provider: prov,
-        label: p?.name || prov,
-        color: p?.color,
-        // on the right: how many models it hides
-        shortcut: `${modelos.length} ${modelos.length === 1 ? 'model' : 'models'}`,
-      })
-      if (abierto) {
+      items.push(filaGrupo(prov, p?.name || prov, p?.color, modelos.length))
+      if (this.modeloGrupoAbierto(prov)) {
         for (const m of modelos) {
           const esActual = `${prov}/${m.id}` === actual
           if (esActual && filaActual === -1) filaActual = items.length
-          // the group just opened leaves the marker on its first model
           if (prov === marcar && filaMarcaHijo === -1) filaMarcaHijo = items.length
-          items.push({
-            // the label is the id the API uses: it goes whole, with no
-            // description: the color and the indent already say whose it is
-            label: m.id,
-            provider: prov,
-            id: m.id,
-            depth: 1,
-            color: p?.color,
-            shortcut: esActual ? '✓' : '',
-          })
+          items.push(filaModelo(m, { grupo: prov, depth: 1, color: p?.color }))
         }
       }
     }
@@ -1692,8 +1751,12 @@ export class App {
     const m = typeof model === 'string' ? this.modelFind(model) : model
     if (!m || !m.provider || !m.id) return false
     this.previewModel(m)
+    // the chosen ones go to the top of the recent (5 at most), on disk
+    const clave = `${m.provider}/${m.id}`
+    this.prefs.recents = [clave, ...this.prefs.recents.filter((x) => x !== clave)].slice(0, 5)
+    savePrefs(this.prefs)
     // a NOTICE: it is read in the chat, but it is not context for the model
-    this.store.active?.notice(`switched model to ${m.provider}/${m.id}`)
+    this.store.active?.notice(`switched model to ${clave}`)
     return true
   }
 
@@ -1710,30 +1773,33 @@ export class App {
   /**
    * Asks every provider that has a key for its models, without asking twice.
    * The list arrives later: the open menu and the picker refresh with it.
+   * @returns {Promise} the one in course: whoever calls can wait for it
    */
-  async detectModels() {
-    if (this._detectando) return
+  detectModels() {
+    if (this._detectando) return this._detectando
     const pendientes = PROVIDERS.filter(
       (p) => p.ready && apiKeyOf(p.id) && !this.detectedModels.some((m) => m.provider === p.id),
     )
-    if (!pendientes.length) return
-    this._detectando = true
-    try {
-      for (const p of pendientes) {
-        // a dead key (or no network) only leaves the count where it was
-        const found = await listModels(p.id, apiKeyOf(p.id)).catch(() => [])
-        this.detectedModels = [...this.detectedModels.filter((m) => m.provider !== p.id), ...found]
+    if (!pendientes.length) return Promise.resolve()
+    this._detectando = (async () => {
+      try {
+        for (const p of pendientes) {
+          // a dead key (or no network) only leaves the count where it was
+          const found = await listModels(p.id, apiKeyOf(p.id)).catch(() => [])
+          this.detectedModels = [...this.detectedModels.filter((m) => m.provider !== p.id), ...found]
+        }
+      } finally {
+        this._detectando = null
       }
-    } finally {
-      this._detectando = false
-    }
-    // el menú se refresca DONDE ESTABA: mismo índice y misma ventana, para que
-    // la llegada de los modelos no tire el scroll ni mueva la selección
-    if (this.store.overlay?.type === 'connect') {
-      const antes = this.store.overlay
-      this.store.openOverlay(this.connectOverlay(antes.index, antes.scrollTop || 0))
-    }
-    this.scheduleRender()
+      // el menú se refresca DONDE ESTABA: mismo índice y misma ventana, para
+      // que la llegada de los modelos no tire el scroll ni mueva la selección
+      if (this.store.overlay?.type === 'connect') {
+        const antes = this.store.overlay
+        this.store.openOverlay(this.connectOverlay(antes.index, antes.scrollTop || 0))
+      }
+      this.scheduleRender()
+    })()
+    return this._detectando
   }
 
   /** Builds the provider menu (the state of each one is read from the keys) */
@@ -2167,6 +2233,10 @@ export class App {
     // in the agent picker: ⏎ puts that mode in charge
     if (ov.type === 'agents' && ev.name === 'enter') {
       return this.agentPick(items[ov.index])
+    }
+    // in the model picker: f marks the selected model as a favorite
+    if (ov.type === 'models' && (ev.name === 'f' || ev.text === 'f')) {
+      return this.modeloFavToggle(items[ov.index])
     }
     // in the workspace picker: r rename · c color · p path · x close the selected one
     if (ov.type === 'workspaces') {
