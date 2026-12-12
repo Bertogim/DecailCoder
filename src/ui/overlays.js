@@ -45,7 +45,11 @@ function hintOf(overlay) {
   if (overlay.type === 'msg-actions') return ' ↑↓ move   ⏎ apply   esc cancel '
   if (overlay.type === 'agents') return ' ↑↓ move   ⏎ choose   esc close '
   if (overlay.type === 'connect') return ' ↑↓ move   ⏎ connect   d disconnect   esc close '
-  if (overlay.type === 'models') return ' ↑↓ move   ⏎ unfold / choose   f fav   d def   esc close '
+  if (overlay.type === 'models') {
+    // buscando: lo que se puede hacer es elegir o limpiar la búsqueda
+    if (String(overlay.query?.value || '')) return ' ↑↓ move   ⏎ choose   esc clear the search '
+    return ' ↑↓ move   ⏎ unfold / choose   f fav   d def   esc close '
+  }
   if (overlay.type === 'default-models') return ' ↑↓ move   ⏎ choose   esc keep the current one '
   return ' ↑↓ move   ⏎ select   esc close '
 }
@@ -80,6 +84,8 @@ export function renderOverlay(screen, t, overlay, width, height) {
   const boxW = Math.min(width - 4, Math.max(44, overlay.minWidth || 46))
   // the folder browser has an editable path line above the list
   const lineaRuta = overlay.type === 'cd' && !!overlay.input
+  // search bar (/models): a line at the top, like the path one
+  const lineaBuscar = overlay.type === 'models' && !!overlay.query
 
   // --- rows available: the box grows when the hint takes a second one --------
   const hintLines = wrapTo(hintOf(overlay), boxW - 6)
@@ -107,7 +113,7 @@ export function renderOverlay(screen, t, overlay, width, height) {
   })
 
   const bx = Math.max(0, Math.floor((width - boxW) / 2))
-  const filaIni = by0 => by0 + (lineaRuta ? 2 : 1)
+  const filaIni = by0 => by0 + (lineaRuta || lineaBuscar ? 2 : 1)
 
   // --- the window: whole rows, from `top`, until the rows run out ------------
   // `overlay.fit` = rows that fit, as measured the last time: the window moves
@@ -145,7 +151,7 @@ export function renderOverlay(screen, t, overlay, width, height) {
   overlay.fit = vis.length
 
   // 1 title + the rows + the hint + 1 of air + 1 bottom (+ the path line)
-  const boxH = used + hintLines.length + 3 + (lineaRuta ? 1 : 0)
+  const boxH = used + hintLines.length + 3 + (lineaRuta || lineaBuscar ? 1 : 0)
   const by = Math.max(1, Math.floor((height - boxH) / 2))
   overlay.scrollTop = top
   // the rectangle it ends up occupying (the wheel uses it to know whether it
@@ -191,6 +197,31 @@ export function renderOverlay(screen, t, overlay, width, height) {
   const fillW = Math.max(0, boxW - 2 - strWidth(label) - strWidth(count))
   screen.text(bx, by, BOX.rounded.tl + label + BOX.rounded.h.repeat(fillW) + count + BOX.rounded.tr, border, boxW)
 
+  // --- search bar (/models): what you type filters the list -----------------
+  // same style as the path line: the value in the color of ALWAYS (the one of
+  // the selection is for when it carries its background, and here it does not)
+  if (lineaBuscar) {
+    const etiqueta = ' search: '
+    const innerR = Math.max(4, boxW - 4 - strWidth(etiqueta))
+    const valor = String(overlay.query.value || '')
+    screen.text(bx + 2, by + 1, etiqueta, { fg: valor ? p.item : p.itemDim, bg: p.bg }, strWidth(etiqueta))
+    screen.text(
+      bx + 2 + strWidth(etiqueta), by + 1,
+      valor ? truncate(valor, innerR) : 'type to search',
+      { fg: valor ? p.item : p.itemDim, bg: p.bg, bold: !!overlay.qEdit }, innerR,
+    )
+    // block cursor: only with something written (over the placeholder it would
+    // cover the first letter, and the placeholder is not yours to erase)
+    if (overlay.qEdit && valor) {
+      const cx = Math.min(innerR, overlay.query.cx || 0)
+      // cursor block: the color of the theme's selection, with its background
+      screen.text(
+        bx + 2 + strWidth(etiqueta) + cx, by + 1, ' ',
+        { fg: p.selected, bg: p.selectedBg, bold: true }, 1,
+      )
+    }
+  }
+
   // --- editable path line (only the folder browser) ------------------------
   // it follows navigation (that is how it fills in by itself) and it can also
   // be typed or pasted: ⏎ goes to whatever it says
@@ -235,6 +266,8 @@ export function renderOverlay(screen, t, overlay, width, height) {
 
   // --- the rows: the title, and the description wrapping under it ----------
   const zones = []
+  // the search bar goes FIRST: it is above the list, not below it
+  if (lineaBuscar) zones.push({ buscar: true, x: bx + 1, y: by + 1, w: boxW - 2 })
   let rowY = filaIni(by)
   for (const i of vis) {
     const { it, labelW, descLines, h } = filas[i]

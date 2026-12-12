@@ -125,6 +125,8 @@ export class App {
     // them): they feed the /model picker and travel nowhere, each frontend
     // keeps its own copy
     this.detectedModels = []
+    // the search bar of the model picker (it opens empty, always)
+    this.modeloQuery = new TextBuffer('')
     // groups unfolded in the model picker (the one in use is, by default)
     this.modeloGrupos = new Map()
     // favorites, recents and defaults: the taste of the user, on disk
@@ -942,6 +944,13 @@ export class App {
         this.wsElegirAqui()
         return
       }
+      // a click on the search bar of /models: the cursor goes there
+      if (zone && zone.buscar && ov.type === 'models' && ev.action === 'down') {
+        ov.qEdit = true
+        this.modeloQuery.end()
+        this.scheduleRender()
+        return
+      }
       if (zone && zone.ruta && ov.type === 'cd' && ev.action === 'down') {
         ov.edit = true
         ov.input.end()
@@ -1627,6 +1636,31 @@ export class App {
     // detected in the background while the picker opens
     this.detectModels()
     this.modelBefore = { provider: this.store.provider, model: this.store.model }
+    // the search of the last time is left behind: a picker opens clean
+    this.modeloQuery.value = ''
+    this.modeloQuery.cx = 0
+    this.store.openOverlay(this.modelsOverlay())
+  }
+
+  /** What is typed in the search bar of the picker (rebuilt on every key) */
+  modeloBuscar(ev) {
+    const q = this.modeloQuery
+    if (!q) return
+    if (ev.name === 'escape' && q.value) {
+      // the first esc empties the search, the second one closes the picker
+      q.value = ''
+      q.cx = 0
+      this.store.openOverlay(this.modelsOverlay())
+      return
+    }
+    if (ev.name === 'backspace') q.backspace()
+    else if (ev.name === 'delete') q.del()
+    else if (ev.name === 'left') q.moveLeft()
+    else if (ev.name === 'right') q.moveRight()
+    else if (ev.name === 'home') q.home()
+    else if (ev.name === 'end') q.end()
+    else if (ev.text && !ev.ctrl && !ev.alt) q.insert(ev.text.replace(/[\r\n]/g, ''))
+    else return
     this.store.openOverlay(this.modelsOverlay())
   }
 
@@ -1690,6 +1724,9 @@ export class App {
    * and then one unfoldable row per provider with its models inside. The
    * local engine is a single model, so it is a plain row. At the very bottom,
    * the way to a provider that is not there yet.
+   *
+   * With something written in the SEARCH bar the tree flattens: only the rows
+   * that match stay (a model is also searched by the name of its company).
    * @param {number} scrollTop window to keep (rebuilding after a toggle)
    * @param {string} [marcar] group to leave marked (the one just toggled)
    */
@@ -1771,11 +1808,11 @@ export class App {
     for (const [prov, modelos] of grupos) {
       const p = providerById(prov)
       if (prov === 'decail') {
-        // the local engine: ONE model, it is a row like any other
+        // the local engine: ONE model, it is a row like any other (what it
+        // is, on the right: no key, no network)
         for (const m of modelos) {
           items.push({
             label: m.id,
-            desc: m.desc || '',
             provider: prov,
             id: m.id,
             shortcut: 'local test engine (no key)',
@@ -1801,6 +1838,25 @@ export class App {
       nuevo: true,
     })
 
+    // --- algo escrito en la búsqueda: la lista se queda plana y filtrada -----
+    // se busca en TODOS los modelos, también en los de los grupos cerrados
+    const q = (this.modeloQuery?.value || '').trim().toLowerCase()
+    if (q) {
+      const filtrados = list
+        .filter((m) => `${m.id} ${providerById(m.provider)?.name || ''}`.toLowerCase().includes(q))
+        .map((m) => filaModelo(m, { grupo: m.provider, depth: 0, color: providerById(m.provider)?.color }))
+      return {
+        type: 'models',
+        minWidth: 56,
+        labelShare: 0.9,
+        index: 0,
+        scrollTop: 0,
+        query: this.modeloQuery,
+        qEdit: true,
+        items: filtrados,
+      }
+    }
+
     // the marked row: the model in use, the first model of the group just
     // opened, or the group just touched (when it CLOSED)
     let index = filaActual
@@ -1814,6 +1870,9 @@ export class App {
       labelShare: 0.9,
       index: Math.max(0, index),
       scrollTop,
+      // the search bar: it gets the focus with a click on it
+      query: this.modeloQuery,
+      qEdit: false,
       items,
     }
   }
@@ -2309,6 +2368,17 @@ export class App {
     if (ev.name === 'space' && !ev.ctrl && !ev.alt) ev = { ...ev, name: 'text', text: ' ' }
     const ov = this.store.overlay
     const items = ov.items || []
+
+    // --- la búsqueda de /models: lo que se teclea filtra la lista ------------
+    // (las teclas de moverse y ⏎ siguen siendo de la lista; f y d son de
+    // favorito y defecto solo con la búsqueda vacía)
+    if (ov.type === 'models' && ov.query && ov.qEdit) {
+      const deLaLista = ['up', 'down', 'pageup', 'pagedown', 'enter', 'escape', 'tab', 'shift+tab'].includes(ev.name)
+      if (!deLaLista && !ev.ctrl && !ev.alt) {
+        const esFavDef = (ev.text === 'f' || ev.text === 'd') && !String(ov.query.value || '')
+        if (!esFavDef) return this.modeloBuscar(ev)
+      }
+    }
     // ⇧⏎ / ⌥⏎ / ^⏎ do nothing in a dialog (they must not close it)
     if (ev.name === 'enter' && (ev.alt || ev.shift || ev.ctrl)) return
     // renaming a workspace: everything you type goes into its name

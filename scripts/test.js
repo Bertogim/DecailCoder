@@ -2854,6 +2854,37 @@ await okAsync('the /cd of a workspace has a "choose" button that applies the pat
   app.destroy()
 })
 
+await okAsync('/models has a search bar at the top (click it and type)', async () => {
+  savePrefs(prefsVacios())
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.detectModels()
+  await type(app, '\x04')
+  app.render()
+  // la barra está arriba, con su texto en el color normal (nunca negro)
+  const fila = app.screen.toPlain().find((l) => l.includes('search:'))
+  assert.ok(fila && fila.includes('type to search'), `there it is: ${JSON.stringify(fila)}`)
+  const barra = app.overlayZones.find((z) => z.buscar)
+  assert.ok(barra, 'and it is clickable')
+  // un clic la enfoca, y lo que se teclea filtra la lista
+  await type(app, `\x1b[<0;${barra.x + 3};${barra.y + 1}M`)
+  await type(app, 'meta')
+  const ov = app.store.overlay
+  assert.equal(ov.query.value, 'meta')
+  assert.ok(ov.items.every((i) => i.label.includes('meta')), `solo lo que coincide: ${ov.items.map((i) => i.label)}`)
+  assert.ok(ov.items.length >= 1, 'at least the one that matches')
+  // elige el resultado: se aplica y la búsqueda se limpia
+  await type(app, '\r')
+  assert.equal(app.store.model, 'meta/llama-3.3-70b-instruct', 'the filtered one is chosen')
+  assert.equal(app.store.overlay, null, 'the picker closes')
+  await type(app, '\x04')
+  assert.equal(app.store.overlay.query.value, '', 'the search opens clean')
+  forgetApiKey('nvidia')
+  app.destroy()
+})
+
 await okAsync('an invalid key is not saved', async () => {
   apiFail = true
   try {
