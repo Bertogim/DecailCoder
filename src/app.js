@@ -689,9 +689,10 @@ export class App {
         (z) => ev.y >= z.y && ev.y < z.y + (z.h || 1) && ev.x >= z.x && ev.x < z.x + z.w,
       )
       if (zone && !zone.ruta && zone.index !== ov.index) {
+        // the row is MARKED (the hover is seen), but a model is NOT chosen by
+        // passing the mouse over it: that is a click (or ⏎), never a hover
         ov.index = zone.index
         this.previewThemeAt(ov.index)
-        this.previewModelAt(ov.index)
         this.scheduleRender()
       }
       // anything that was highlighted below stays clean while the dialog is up

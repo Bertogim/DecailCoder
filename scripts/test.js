@@ -2791,6 +2791,34 @@ await okAsync('a default model (or several: a new chat asks which one)', async (
   app.destroy()
 })
 
+await okAsync('passing the mouse over a row does not choose the model (the click does)', async () => {
+  savePrefs(prefsVacios())
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.detectModels()
+  await type(app, '\x04') // ctrl+d
+  // el grupo de nvidia viene cerrado: se abre y queda su primer modelo marcado
+  const ov = app.store.overlay
+  ov.index = ov.items.findIndex((i) => i.group && i.provider === 'nvidia')
+  await type(app, '\r')
+  app.render()
+  const zona = app.overlayZones.find((z) => app.store.overlay.items[z.index]?.id === 'nvidia/llama-3.1-nemotron-70b-instruct')
+  assert.ok(zona, 'the row of the model is there')
+  // hover: the row is marked, but the model does NOT change
+  await type(app, `\x1b[<35;${zona.x + 3};${zona.y + 1}M`)
+  assert.equal(app.store.overlay.index, zona.index, 'the hover marks the row')
+  assert.equal(app.store.model, 'decail-1', 'and the model does not move')
+  // click: now yes
+  await type(app, `\x1b[<0;${zona.x + 3};${zona.y + 1}M`)
+  await type(app, `\x1b[<0;${zona.x + 3};${zona.y + 1}m`)
+  assert.equal(app.store.model, 'nvidia/llama-3.1-nemotron-70b-instruct', 'the click chooses it')
+  assert.equal(app.store.overlay, null, 'and the picker closes')
+  forgetApiKey('nvidia')
+  app.destroy()
+})
+
 await okAsync('an invalid key is not saved', async () => {
   apiFail = true
   try {

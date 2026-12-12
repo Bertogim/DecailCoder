@@ -31,7 +31,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 
 ## Selección de modelos
 
-- [ ] 16. Al seleccionar un modelo no va y se va al decail 1; que no se elija al pasar el ratón (hover), solo al hacer clic (los efectos de hover sí se ven)
+- [x] 16. Al seleccionar un modelo no va y se va al decail 1; que no se elija al pasar el ratón (hover), solo al hacer clic (el hover solo MARCA la fila: ya no previsualiza ni cambia el modelo, así que no hay vuelta a decail-1; se elige con clic o con ⏎)
 
 ## /connect
 
