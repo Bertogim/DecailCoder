@@ -170,7 +170,15 @@ console.log('\ncore: markdown')
     assert.ok(texto[3].startsWith('      ') && texto[3].includes('same item'),
       `hanging indent: ${JSON.stringify(texto[3])}`)
   })
-  ok('horizontal rules and indented code blocks', () => {
+  ok('a bold phrase that wraps keeps its style (no asterisks on screen)', () => {
+  // el caso del TODO: "¿Quieres continuar con el **tab bar renderer**"
+  const lineas = mdBlocks('¿Quieres continuar con el **tab bar renderer** o paramos?', t, 40, { fg: '#fff' }, 2)
+  const texto = lineas.map((l) => l.map(([x]) => x).join(''))
+  assert.ok(!texto.join('').includes('**'), 'no asterisk is left on screen')
+  const negritas = lineas.flat().filter(([x, st]) => st.bold && x.trim()).map(([x]) => x)
+  assert.deepEqual(negritas, ['tab', 'bar', 'renderer'], 'the whole phrase is bold')
+})
+ok('horizontal rules and indented code blocks', () => {
     const hr = mdBlocks('---', t, 40, { fg: '#fff' })
     assert.equal(hr.length, 1)
     assert.match(hr[0].map(([x]) => x).join(''), /─{3,}/)

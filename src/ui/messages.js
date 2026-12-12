@@ -6,7 +6,7 @@
 //   · scroll and side bar
 // ---------------------------------------------------------------------------
 
-import { wrapWords, truncate, strWidth, padRight } from '../core/text.js'
+import { wrapWords, truncate, strWidth, padRight, sliceByWidth } from '../core/text.js'
 import { BOX, mixHex, lighten, buttonMood } from '../core/ansi.js'
 import { fmtTime } from '../state/chat.js'
 
@@ -240,7 +240,8 @@ export function mdBlocks(text, t, width, baseStyle, indent = 0) {
 
 /**
  * Wraps text with inline markdown. The indent applies to **all** lines, not
- * only the first: that way the text stays aligned where it started.
+ * only the first: that way the text stays aligned where it started. The
+ * styles are computed on the whole text BEFORE wrapping (see the body).
  * @param {string} raw text without indent
  * @param {number} width total width of the line
  * @param {number} indent indent repeated on every line
@@ -254,35 +255,58 @@ function mdInlineWrapped(raw, t, width, baseStyle, indent = 0) {
     return [[S(pad, baseStyle), ...mdInline(raw, t, baseStyle)]]
   }
 
-  // it wraps word by word, rebuilding the styles per word
-  const words = raw.split(/(\s+)/)
+  // each word carries the style of the segment it came from: a bold phrase
+  // that falls on the line break keeps its bold on BOTH halves
+  const piezas = []
+  for (const [txt, st] of mdInline(raw, t, baseStyle)) {
+    for (const tok of txt.split(/(\s+)/)) {
+      if (tok) piezas.push([tok, st])
+    }
+  }
+
   const lines = []
   let cur = []
   let curW = 0
-  let gap = '' // pending spaces, only added when the word fits
+  let gap = [] // pending spaces: they only go in when the word fits
 
   const close = () => {
     lines.push(cur)
     cur = []
     curW = 0
-    gap = ''
+    gap = []
   }
 
-  for (const word of words) {
-    if (!word) continue
-    if (word.trim() === '') {
-      if (curW > 0) gap += word
+  for (const [tok, st] of piezas) {
+    // a word longer than the whole line (a url) breaks by characters
+    if (strWidth(tok) > avail) {
+      if (cur.length) close()
+      let resto = tok
+      while (strWidth(resto) > avail) {
+        const trozo = sliceByWidth(resto, avail)
+        cur.push([trozo, st])
+        curW += strWidth(trozo)
+        resto = resto.slice(trozo.length)
+        if (strWidth(resto) > avail) close()
+      }
+      if (resto) {
+        cur.push([resto, st])
+        curW += strWidth(resto)
+      }
       continue
     }
-    const w = strWidth(word)
-    const sep = gap ? strWidth(gap) : 0
-    if (curW > 0 && curW + sep + w > avail) close()
-    if (gap) {
-      cur.push(S(gap, baseStyle))
-      curW += strWidth(gap)
-      gap = ''
+    if (!tok.trim()) {
+      if (curW > 0) gap.push([tok, st])
+      continue
     }
-    for (const [txt, st] of mdInline(word, t, baseStyle)) cur.push(S(txt, st))
+    const w = strWidth(tok)
+    const gapW = gap.reduce((a, [x]) => a + strWidth(x), 0)
+    if (curW > 0 && curW + gapW + w > avail) close()
+    if (gap.length) {
+      for (const [gt, gs] of gap) cur.push([gt, gs])
+      curW += gapW
+      gap = []
+    }
+    cur.push([tok, st])
     curW += w
   }
   if (cur.length) lines.push(cur)
