@@ -130,6 +130,18 @@ export function renderFooter(screen, t, rect, state = {}) {
   )
   zones.push({ id: 'model', x: modelX, y, w: strWidth(model) + 3 })
 
+  // --- think chip: only for a model that THINKS ---------------------------
+  // Va PEGADO AL NOMBRE DEL MODELO y sin la palabra "think": en la barra se
+  // lee solo el nivel (none | low | medium | high).
+  // none = off; low/medium/high = how much it thinks before answering
+  if (state.think) {
+    // sin hueco de más: el nivel va PEGADO al nombre del modelo
+    const thinkX = col
+    const nivel = String(state.think)
+    col += chip(screen, col, y, nivel, t, { fg: t.info.mode, bg: t.footer.bg }, moodOf('think'))
+    zones.push({ id: 'think', x: thinkX, y, w: strWidth(nivel) + 3 })
+  }
+
   // --- mode chip (colored toggle) ----------------------------------------
   col += 1
   const modeX = col
@@ -143,17 +155,6 @@ export function renderFooter(screen, t, rect, state = {}) {
     moodOf('mode'),
   )
   zones.push({ id: 'mode', x: modeX, y, w: strWidth(`${t.glyphs.arrow} ${mode}`) + 3 })
-
-  // --- think chip: only for a model that THINKS ----------------------------
-  // none = off; low/medium/high = how much it thinks before answering
-  if (state.think) {
-    col += 1
-    const thinkX = col
-    const nivel = String(state.think)
-    const etiqueta = `${t.glyphs.dot} think ${nivel}`
-    col += chip(screen, col, y, etiqueta, t, { fg: t.info.mode, bg: t.footer.bg }, moodOf('think'))
-    zones.push({ id: 'think', x: thinkX, y, w: strWidth(etiqueta) + 3 })
-  }
   // the path and the context used (234K/1M) are ALWAYS there: on a narrow
   // terminal the PATH is the one that shortens, never the usage
   const sep = '   ·   '

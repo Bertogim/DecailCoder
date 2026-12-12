@@ -103,3 +103,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 ## Imágenes de verdad
 
 - [x] 42. **Que la imagen pegada llegue de verdad al modelo** (con el daemon el chat pintaba `[Image 1]` y el modelo decía «no has adjuntado ninguna imagen»): la imagen viaja en el `send`/`enqueue` del cliente, no se cae en el "send now", en el merge ni en el retry (`r`), se guarda en la base de datos (sobrevive al reinicio del daemon) y también viaja en el snapshot
+
+## Barra de abajo
+
+- [x] 43. El nivel de think va **pegado al nombre del modelo y sin la palabra "think"**: `qwen/qwq-32b-preview none ▸ build` (antes salía `● think none` después del modo; si el modelo no piensa, no sale nada, como siempre)

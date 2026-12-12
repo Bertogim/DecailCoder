@@ -3129,7 +3129,13 @@ await okAsync('the think chip only appears on a model that thinks', async () => 
   // qwen/qwq piensa: chip think
   await type(app, '/model qwen/qwq-32b-preview\r')
   assert.ok(app.footerZones.some((z) => z.id === 'think'), 'the think chip is there')
-  assert.ok(app.screen.toPlain().at(-1).includes('think none'), 'at none by default')
+  // el nivel va PEGADO al nombre del modelo y sin la palabra "think"
+  const barra = app.screen.toPlain().at(-1)
+  assert.ok(/qwen\/qwq-32b-preview\s+none\s/.test(barra), `justo tras el modelo, sin "think": ${JSON.stringify(barra)}`)
+  assert.ok(!barra.includes('think'), 'y sin el texto "think"')
+  const orden = app.footerZones.map((z) => z.id)
+  assert.deepEqual(orden.indexOf('think') > orden.indexOf('model') && orden.indexOf('think') < orden.indexOf('mode'), true,
+    'el nivel queda entre el modelo y el modo')
   // y se elige el nivel desde el chip
   const chip = app.footerZones.find((z) => z.id === 'think')
   const fy = app.currentLayout().footer.y
@@ -3139,7 +3145,8 @@ await okAsync('the think chip only appears on a model that thinks', async () => 
   assert.deepEqual(app.store.overlay.items.map((i) => i.id), ['none', 'low', 'medium', 'high'])
   await type(app, '\x1b[B\r') // low
   assert.equal(app.store.think, 'low', 'el nivel queda puesto')
-  assert.ok(app.screen.toPlain().at(-1).includes('think low'), 'y se ve en la barra')
+  assert.ok(app.screen.toPlain().at(-1).includes('low'), 'y se ve en la barra')
+  assert.ok(!app.screen.toPlain().at(-1).includes('think'), 'sin el texto "think" tampoco')
   // un modelo que NO piensa: ni chip, y no se fuerza nada
   await type(app, '/model meta/llama-3.3-70b-instruct\r')
   assert.ok(!app.footerZones.some((z) => z.id === 'think'), 'no chip for one that does not think')
