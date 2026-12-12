@@ -27,14 +27,14 @@ import { reviveStore, LineCodec } from './protocol.js'
 
 /** Store methods that MUTATE data: applied locally and forwarded */
 const STORE_DATA_METHODS = new Set([
-  'setTheme', 'setAgent', 'activate', 'activateChat', 'cycle', 'cycleWorkspace',
+  'setTheme', 'setAgent', 'setModel', 'activate', 'activateChat', 'cycle', 'cycleWorkspace',
   'ensureWorkspace', 'renameWorkspace', 'setWorkspaceColor', 'deleteWorkspace',
   'setWorkspacePath', 'newChat', 'closeChat', 'forkChat',
 ])
 /** Store properties that MUTATE data (the rest are view state: they stay) */
 const STORE_DATA_PROPS = new Set(['provider', 'model', 'activeWorkspace', 'activeId'])
 /** Chat methods that mutate data */
-const CHAT_DATA_METHODS = new Set(['user', 'assistant', 'system', 'clear', 'revertTo'])
+const CHAT_DATA_METHODS = new Set(['user', 'assistant', 'system', 'notice', 'clear', 'revertTo'])
 /** Chat properties that mutate data */
 const CHAT_DATA_PROPS = new Set(['title', 'agent', 'model'])
 

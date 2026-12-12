@@ -228,6 +228,25 @@ await ok('the daemon keeps the state with the frontend gone', async () => {
   otro.close()
 })
 
+// ---------------------------------------------------------------------------
+await ok('setModel travels to the daemon and does NOT come back undone', async () => {
+  // el modelo se elige en el frontend: si el cambio no viaja, el siguiente
+  // snapshot del daemon lo deja como estaba (decail-1)
+  const c = new BackendClient({ socketPath: SOCKET })
+  assert.ok(await waitFor(() => c._ready), 'the client connects')
+  c.store.setModel('nvidia', 'nvidia/llama-3.1-nemotron-70b-instruct')
+  assert.equal(c.store.model, 'nvidia/llama-3.1-nemotron-70b-instruct', 'se aplica en el espejo')
+  assert.equal(c.store.provider, 'nvidia')
+  // el daemon ya lo tiene: su snapshot lo confirma en vez de deshacerlo
+  assert.ok(await waitFor(() => backend.store.model === 'nvidia/llama-3.1-nemotron-70b-instruct'),
+    'el daemon se enteró')
+  c.store.setAgent('plan') // un evento cualquiera: llega su snapshot
+  assert.ok(await waitFor(() => events.some((e) => e.type === 'change' && e.reason === 'snapshot')), 'llegó un snapshot')
+  assert.equal(c.store.model, 'nvidia/llama-3.1-nemotron-70b-instruct',
+    'y el snapshot NO devuelve el modelo a decail-1')
+  c.close()
+})
+
 server.close()
 try {
   rmSync(SOCKET, { force: true })

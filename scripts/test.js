@@ -2537,7 +2537,7 @@ await okAsync('a working key connects, detects the models and chooses the first 
 await okAsync('the menu does not jump when the models arrive', async () => {
   // con la clave guardada, /connect detecta los modelos y REFRESCA el menú:
   // la fila marcada y el scroll se quedan donde estaban
-  const app = makeApp(100, 22) // pocas filas: la lista de tarjetas scrollea
+  const app = makeApp(100, 16) // pocas filas: la lista de filas scrollea
   await app.start()
   forgetApiKey('nvidia')
   saveApiKey('nvidia', 'nvapi-test-123')
@@ -2553,16 +2553,16 @@ await okAsync('the menu does not jump when the models arrive', async () => {
   app.destroy()
 })
 
-await okAsync('each card carries the color of its company on the left border', async () => {
+await okAsync('/connect wears the color of each company on the left', async () => {
   const app = makeApp()
   await app.start()
   await type(app, '/connect\r')
   app.render()
   const zona = app.overlayZones.find((z) => app.store.overlay.items[z.index]?.id === 'nvidia')
-  assert.ok(zona, 'the card of nvidia is there')
-  // el ╭ de la tarjeta se pinta con el verde de nvidia
-  const borde = app.screen.cells[zona.y][zona.x - 1].key.split('|')[0]
-  assert.ok(borde.includes('76b900'), `the left border is the green of nvidia: ${borde}`)
+  assert.ok(zona, 'the row of nvidia is there')
+  // el cuadrado de la izquierda se pinta con el verde de nvidia
+  const cuadrado = app.screen.cells[zona.y][zona.x + 4].key.split('|')[0]
+  assert.ok(cuadrado.includes('76b900'), `the color of nvidia is on the left: ${cuadrado}`)
   app.destroy()
 })
 

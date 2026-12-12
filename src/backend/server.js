@@ -23,12 +23,12 @@ const CALLABLE = new Set([
 ])
 /** Store methods a frontend may call over the socket */
 const CALLABLE_STORE = new Set([
-  'setTheme', 'setAgent', 'activate', 'activateChat', 'cycle', 'cycleWorkspace',
+  'setTheme', 'setAgent', 'setModel', 'activate', 'activateChat', 'cycle', 'cycleWorkspace',
   'ensureWorkspace', 'renameWorkspace', 'setWorkspaceColor', 'deleteWorkspace',
   'setWorkspacePath', 'newChat', 'closeChat', 'forkChat',
 ])
 /** Chat methods a frontend may call over the socket */
-const CALLABLE_CHAT = new Set(['user', 'assistant', 'system', 'clear', 'revertTo'])
+const CALLABLE_CHAT = new Set(['user', 'assistant', 'system', 'notice', 'clear', 'revertTo'])
 
 /** Store properties a frontend may set over the socket (the rest are its own) */
 const SETTABLE_STORE = new Set(['provider', 'model', 'activeWorkspace', 'activeId'])

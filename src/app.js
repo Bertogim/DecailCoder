@@ -826,9 +826,9 @@ export class App {
       const inside = r && ev.x >= r.x && ev.x < r.x + r.w && ev.y >= r.y && ev.y < r.y + r.h
       if (inside) {
         if (scrollOverlay(ov, ev.button === 'wheelUp' ? -1 : 1, this.size.h)) {
-          // walking the list moves the marker: the previews go with it
+          // walking the list moves the marker: the THEME is previewed with it,
+          // but a model is never chosen by scrolling: that is a click or ⏎
           this.previewThemeAt(ov.index)
-          this.previewModelAt(ov.index)
           this.scheduleRender()
         }
       } else {
@@ -1861,7 +1861,11 @@ export class App {
       // que la llegada de los modelos no tire el scroll ni mueva la selección
       if (this.store.overlay?.type === 'connect') {
         const antes = this.store.overlay
-        this.store.openOverlay(this.connectOverlay(antes.index, antes.scrollTop || 0))
+        const nuevo = this.connectOverlay(antes.index, antes.scrollTop || 0)
+        // la medida de cuántas filas caben viaja con el diálogo: sin ella la
+        // ventana se recalcula con la de por defecto y la selección salta
+        nuevo.fit = antes.fit
+        this.store.openOverlay(nuevo)
       }
       this.scheduleRender()
     })()
@@ -1878,26 +1882,20 @@ export class App {
         : key
           ? `connected · ${found.length} models`
           : 'needs an API key'
-      // what enter does on this card
-      const accion = !p.ready
-        ? 'not connectable yet'
-        : key
-          ? '⏎ choose a model'
-          : '⏎ connect'
       return {
         id: p.id,
         label: p.name,
-        estado,
-        desc: `${p.desc} · ${accion}`,
-        // the typical color of the company: it paints its card
+        desc: p.desc ? `${estado} · ${p.desc}` : estado,
+        // the typical color of the company: the color on the LEFT, like /models
         color: p.color,
+        // a full square (not a dot): the color of the company, well seen
+        swatch: true,
         // a ✓ marks the connected ones, on the right of the row
         shortcut: key ? '✓' : '',
         ready: p.ready,
       }
     })
-    // cards: one per provider, with the color of each company
-    return { type: 'connect', minWidth: 54, cards: true, index, scrollTop, items }
+    return { type: 'connect', minWidth: 54, index, scrollTop, items }
   }
 
   /** ⏎ (or a click) on a row of the provider menu */
