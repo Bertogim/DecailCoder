@@ -58,7 +58,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 
 ## Input de ruta en /cd
 
-- [ ] 25. El texto input del /cd usable: si al final pone "...." no se pueda continuar la ruta (literalmente pone eso en el input)
+- [x] 25. El texto input del /cd usable: si al final pone "...." no se pueda continuar la ruta (la ventana visible sigue al cursor: una ruta larga se lee y se escribe por donde estás, sin elipse que te deja a ciegas)
 
 ## Desconectar proveedor
 

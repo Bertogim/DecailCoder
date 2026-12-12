@@ -2911,6 +2911,26 @@ await okAsync('you do not have to click the search: if you type, it goes there',
   app.destroy()
 })
 
+await okAsync('a long path in the /cd line is read from the cursor, not cut', async () => {
+  const app = makeApp(70, 24) // terminal estrecho: la ruta no cabe
+  await app.start()
+  await type(app, '/cd\r')
+  const larga = '/home/bertogim/Escritorio/DecailCoder/src/ui/overlays.js'
+  await type(app, larga)
+  assert.equal(app.store.overlay.input.value, larga, 'la ruta entera está en el campo')
+  app.render()
+  const fila = app.screen.toPlain().find((l) => l.includes('path:'))
+  // se ve el FINAL (por donde se escribe) y no lleva … de recorte
+  assert.ok(fila.includes('overlays.js'), `se ve el final: ${JSON.stringify(fila)}`)
+  assert.ok(!fila.includes('…'), 'sin elipse que te deja a ciegas')
+  // y moviendo el cursor, la ventana le sigue (se ve donde está el cursor)
+  await type(app, '\x1b[D\x1b[D\x1b[D')
+  app.render()
+  const fila2 = app.screen.toPlain().find((l) => l.includes('path:'))
+  assert.ok(fila2.includes('overlays') && !fila2.includes('…'), `la ventana sigue al cursor: ${JSON.stringify(fila2)}`)
+  app.destroy()
+})
+
 await okAsync('an invalid key is not saved', async () => {
   apiFail = true
   try {

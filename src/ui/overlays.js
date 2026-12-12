@@ -8,7 +8,7 @@
 // ellipsis is the title of a row, which is a single line by nature.
 // ---------------------------------------------------------------------------
 
-import { truncate, strWidth, wrapKeep } from '../core/text.js'
+import { truncate, strWidth, wrapKeep, charWidth } from '../core/text.js'
 import { BOX, darken } from '../core/ansi.js'
 
 /** Default dim of everything behind a dialog (a theme can lower it) */
@@ -61,6 +61,38 @@ function wrapTo(text, w, max = 2) {
   const out = lines.slice(0, max)
   out[max - 1] += '…'
   return out
+}
+
+/**
+ * The visible window of a text that does not fit: it FOLLOWS THE CURSOR, so
+ * what is being typed is always seen. Before, the beginning was kept and the
+ * end was cut with an ellipsis, and the cursor stayed out of sight: you could
+ * not keep typing a long path because you did not see where you were.
+ * @returns {{texto:string, cursorX:number}} the visible part and where the
+ *   cursor falls inside it (in columns)
+ */
+function ventanaTexto(texto, cx, ancho) {
+  const cps = Array.from(texto)
+  if (strWidth(texto) <= ancho) {
+    return { texto, cursorX: strWidth(cps.slice(0, cx).join('')) }
+  }
+  // the window ends a couple of characters after the cursor and grows backwards
+  let ini = Math.max(0, cx)
+  let fin = Math.min(cps.length, cx + 2)
+  let w = strWidth(cps.slice(ini, fin).join(''))
+  while (ini > 0 && w + charWidth(cps[ini - 1].codePointAt(0)) <= ancho) {
+    ini--
+    w += charWidth(cps[ini].codePointAt(0))
+  }
+  while (fin < cps.length && w + charWidth(cps[fin].codePointAt(0)) <= ancho) {
+    w += charWidth(cps[fin].codePointAt(0))
+    fin++
+  }
+
+  return {
+    texto: cps.slice(ini, fin).join(''),
+    cursorX: strWidth(cps.slice(ini, Math.min(cx, fin)).join('')),
+  }
 }
 
 /**
@@ -233,18 +265,20 @@ export function renderOverlay(screen, t, overlay, width, height) {
     const btnW = strWidth(btn)
     const innerR = Math.max(4, boxW - 4 - strWidth(etiqueta) - (btnW ? btnW + 1 : 0))
     const valor = String(overlay.input.value || '')
+    // la ventana visible sigue al cursor: una ruta larga se lee por donde
+    // estás escribiendo, no se corta con … y te deja a ciegas
+    const vista = ventanaTexto(valor, overlay.edit ? overlay.input.cx || 0 : Array.from(valor).length, innerR)
     screen.text(bx + 2, by + 1, etiqueta, { fg: p.item, bg: p.bg }, strWidth(etiqueta))
     // el valor se pinta con el color de SIEMPRE: el de la selección es para
     // cuando lleva su fondo puesto, y aquí el fondo es el normal (se veía negro)
     screen.text(
-      bx + 2 + strWidth(etiqueta), by + 1, truncate(valor, innerR),
+      bx + 2 + strWidth(etiqueta), by + 1, vista.texto,
       { fg: p.item, bg: p.bg, bold: !!overlay.edit }, innerR,
     )
     if (overlay.edit) {
-      const cx = Math.min(innerR, overlay.input.cx || 0)
       // cursor block: the color of the theme's selection, not the other way
       screen.text(
-        bx + 2 + strWidth(etiqueta) + cx, by + 1, ' ',
+        bx + 2 + strWidth(etiqueta) + vista.cursorX, by + 1, ' ',
         { fg: p.selected, bg: p.selectedBg, bold: true }, 1,
       )
     }
