@@ -2439,6 +2439,19 @@ await okAsync('the menu does not jump when the models arrive', async () => {
   app.destroy()
 })
 
+await okAsync('each card carries the color of its company on the left border', async () => {
+  const app = makeApp()
+  await app.start()
+  await type(app, '/connect\r')
+  app.render()
+  const zona = app.overlayZones.find((z) => app.store.overlay.items[z.index]?.id === 'nvidia')
+  assert.ok(zona, 'the card of nvidia is there')
+  // el ╭ de la tarjeta se pinta con el verde de nvidia
+  const borde = app.screen.cells[zona.y][zona.x - 1].key.split('|')[0]
+  assert.ok(borde.includes('76b900'), `the left border is the green of nvidia: ${borde}`)
+  app.destroy()
+})
+
 await okAsync('an invalid key is not saved', async () => {
   apiFail = true
   try {

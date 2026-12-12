@@ -130,10 +130,13 @@ function renderCards(screen, t, overlay, width, height) {
     const estado = String(it.estado || '')
     const lado = ` ${estado}${it.shortcut ? ' ' + it.shortcut : ''} `
     const relleno = Math.max(0, boxW - 2 - strWidth(nombre) - strWidth(lado))
+    // el borde IZQUIERDO lleva el color de la empresa: es su marca en la lista
+    const bordeMarca = { fg: marca, bg: p.bg, bold: true }
+    screen.text(bx, cy, BOX.rounded.tl, bordeMarca, 1)
     screen.text(
-      bx, cy,
-      BOX.rounded.tl + nombre + BOX.rounded.h.repeat(relleno) + lado + BOX.rounded.tr,
-      borde, boxW,
+      bx + 1, cy,
+      nombre + BOX.rounded.h.repeat(relleno) + lado + BOX.rounded.tr,
+      borde, boxW - 1,
     )
     // el nombre se pinta encima del borde, en su color
     screen.text(bx + 2, cy, nombre, {
@@ -145,7 +148,7 @@ function renderCards(screen, t, overlay, width, height) {
     // cuerpo: │ build.nvidia.com · ⏎ connect │
     const inner = Math.max(4, boxW - 4)
     const desc = truncate(it.desc || '', inner)
-    screen.text(bx, cy + 1, BOX.rounded.v, borde, 1)
+    screen.text(bx, cy + 1, BOX.rounded.v, bordeMarca, 1)
     screen.text(bx + 2, cy + 1, desc, {
       fg: selected ? p.selected : p.itemDim,
       bg: selected ? p.selectedBg : p.bg,
@@ -153,11 +156,8 @@ function renderCards(screen, t, overlay, width, height) {
     screen.text(bx + boxW - 1, cy + 1, BOX.rounded.v, borde, 1)
 
     // cierre: ╰──────────────────────────────────────╯
-    screen.text(
-      bx, cy + 2,
-      BOX.rounded.bl + BOX.rounded.h.repeat(boxW - 2) + BOX.rounded.br,
-      borde, boxW,
-    )
+    screen.text(bx, cy + 2, BOX.rounded.bl, bordeMarca, 1)
+    screen.text(bx + 1, cy + 2, BOX.rounded.h.repeat(boxW - 2) + BOX.rounded.br, borde, boxW - 1)
 
     // la tarjeta entera es clicable (la fila de aire incluida)
     zones.push({ index: i, x: bx + 1, y: cy, w: boxW - 2, h: CARD_H })
