@@ -48,7 +48,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 
 ## /cd
 
-- [ ] 21. En el CD haya un botón "choose" de otro color al principio; sin él no se puede elegir la ruta bien, y al clicarlo se aplica esa ruta
+- [x] 21. En el CD haya un botón "choose" de otro color al principio; sin él no se puede elegir la ruta bien, y al clicarlo se aplica esa ruta (botón `✔ choose` arriba, en la línea de path, con el color del botón primario; clicarlo aplica la carpeta en la que está el navegador)
 
 ## Búsqueda en /models y /cd
 

@@ -196,7 +196,11 @@ export function renderOverlay(screen, t, overlay, width, height) {
   // be typed or pasted: ⏎ goes to whatever it says
   if (lineaRuta) {
     const etiqueta = ' path: '
-    const innerR = Math.max(4, boxW - 4 - strWidth(etiqueta))
+    // choosing a folder (a workspace) has a BUTTON at the top: without it the
+    // path is only chosen with ⇥, which nobody discovers
+    const btn = overlay.purpose === 'ws' ? ` ${t.glyphs.check} choose ` : ''
+    const btnW = strWidth(btn)
+    const innerR = Math.max(4, boxW - 4 - strWidth(etiqueta) - (btnW ? btnW + 1 : 0))
     const valor = String(overlay.input.value || '')
     screen.text(bx + 2, by + 1, etiqueta, { fg: p.item, bg: p.bg }, strWidth(etiqueta))
     // el valor se pinta con el color de SIEMPRE: el de la selección es para
@@ -212,6 +216,12 @@ export function renderOverlay(screen, t, overlay, width, height) {
         bx + 2 + strWidth(etiqueta) + cx, by + 1, ' ',
         { fg: p.selected, bg: p.selectedBg, bold: true }, 1,
       )
+    }
+    // the button: of ANOTHER color (the color of the primary button), to the
+    // right of the path line
+    if (btn) {
+      screen.fill(bx + boxW - 2 - btnW, by + 1, btnW, 1, { bg: t.buttonPrimary.bg })
+      screen.text(bx + boxW - 2 - btnW, by + 1, btn, { fg: t.buttonPrimary.fg, bg: t.buttonPrimary.bg, bold: true }, btnW)
     }
   }
 
@@ -275,8 +285,13 @@ export function renderOverlay(screen, t, overlay, width, height) {
     }, boxW - 6)
   }
 
-  // and the path line: a click on it drops the cursor there to edit it
-  if (lineaRuta) zones.push({ ruta: true, x: bx + 1, y: by + 1, w: boxW - 2 })
+  // and the path line: a click on it drops the cursor there to edit it. The
+  // "choose" button (choosing a folder) is its own zone: it APPLIES the path
+  if (lineaRuta) {
+    const btnW = overlay.purpose === 'ws' ? strWidth(` ${t.glyphs.check} choose `) : 0
+    if (btnW) zones.push({ elegir: true, x: bx + boxW - 2 - btnW, y: by + 1, w: btnW })
+    zones.push({ ruta: true, x: bx + 1, y: by + 1, w: boxW - 2 - btnW })
+  }
   return zones
 }
 

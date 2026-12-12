@@ -937,6 +937,11 @@ export class App {
         (z) => ev.y >= z.y && ev.y < z.y + (z.h || 1) && ev.x >= z.x && ev.x < z.x + z.w,
       )
       // a click on the path line of the browser: the cursor goes there to edit
+      if (zone && zone.elegir && ov.type === 'cd' && ev.action === 'down') {
+        // the "choose" button: the folder the browser is on is THE path
+        this.wsElegirAqui()
+        return
+      }
       if (zone && zone.ruta && ov.type === 'cd' && ev.action === 'down') {
         ov.edit = true
         ov.input.end()

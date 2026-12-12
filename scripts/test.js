@@ -2836,6 +2836,24 @@ await okAsync('passing the mouse over a row does not choose the model (the click
   app.destroy()
 })
 
+await okAsync('the /cd of a workspace has a "choose" button that applies the path', async () => {
+  const app = makeApp()
+  await app.start()
+  // el navegador abierto para elegir la ruta de un workspace nuevo
+  app.store.openOverlay(app.cdOverlay(process.cwd(), 0, { purpose: 'ws', title: 'new workspace' }))
+  app.render()
+  const fila = app.screen.toPlain().find((l) => l.includes('choose'))
+  assert.ok(fila, `the button is there: ${JSON.stringify(app.screen.toPlain().filter((l) => l.includes('path:')))}`)
+  const zona = app.overlayZones.find((z) => z.elegir)
+  assert.ok(zona, 'and it is clickable')
+  const antes = app.store.workspaces.length
+  await type(app, `\x1b[<0;${zona.x + 2};${zona.y + 1}M`) // click
+  assert.equal(app.store.overlay, null, 'the browser closes')
+  assert.equal(app.store.workspaces.length, antes + 1, 'the workspace is created')
+  assert.equal(app.store.workspace.path, process.cwd(), 'with the path of the browser')
+  app.destroy()
+})
+
 await okAsync('an invalid key is not saved', async () => {
   apiFail = true
   try {
