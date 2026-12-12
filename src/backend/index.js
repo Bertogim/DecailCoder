@@ -35,7 +35,7 @@ import { Store } from '../state/store.js'
 import { textPart, toolPart } from '../state/chat.js'
 import { truncate } from '../core/text.js'
 import { runTurn, Token, seedWelcome, seedDemo } from '../ai/fake.js'
-import { routerEngine } from '../ai/engine.js'
+import { routerEngine, RETRY_HINT } from '../ai/engine.js'
 import { Db, SCHEMA, plainChat, plainMsg, plainText, applyEvent, hydrateStore, emptyState } from './db.js'
 import { ensureConfig } from '../state/config.js'
 
@@ -449,6 +449,27 @@ export class Backend {
     this.deliver(chat, item.text)
   }
 
+  /**
+   * Asks again: the last thing the user said, without putting their message in
+   * the history twice. It is the retry of an error (`r` in the chat): the turn
+   * goes out again with the same text and, if a turn is in course, this one
+   * waits for it to finish.
+   * @returns {boolean} true when there was something to ask again
+   */
+  retry(chatId) {
+    const chat = this.chatById(chatId)
+    if (!chat) return false
+    // the last thing the user said (the error came after it)
+    const ultimo = [...chat.messages].reverse().find((m) => m.role === 'user')
+    if (!ultimo) return false
+    const texto = (ultimo.parts || []).map((p) => p.text || '').join('\n').trim()
+    if (!texto) return false
+    this.ready.push({ text: texto, chatId: chat.id })
+    this.dispatch()
+    this.emit({ type: 'change', reason: 'retry' })
+    return true
+  }
+
   /** esc: the turn of the chat is interrupted (nothing pending is released) */
   interrupt(chatId) {
     const chat = this.chatById(chatId) || this.store.active
@@ -521,7 +542,8 @@ export class Backend {
     try {
       await this.engine.runTurn(chat, text, ctx, token)
     } catch (err) {
-      chat.system('error: ' + err.message, 'error')
+      // an error ALWAYS carries its retry: `r` in the chat asks again
+      chat.system('error: ' + err.message + RETRY_HINT, 'error')
     }
 
     chat.setBusy(false)

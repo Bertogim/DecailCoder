@@ -594,6 +594,10 @@ export class App {
 
     if (ev.text === 'o' && this.buffer.blank) return this.expandSelection()
 
+    // `r` con la caja vacía y lo último siendo un error: se vuelve a preguntar
+    // (si no hay error detrás, la r se escribe como cualquier otra letra)
+    if (ev.text === 'r' && this.buffer.blank) return this.retryLast()
+
     // --- regular text ---------------------------------------------------------
     if (ev.text) {
       this.buffer.insert(ev.text)
@@ -1856,6 +1860,23 @@ export class App {
     else if (ev.name === 'home') input.home()
     else if (ev.name === 'end') input.end()
     else if (ev.text) input.insert(ev.text.replace(/[\r\n]/g, ''))
+    this.scheduleRender()
+  }
+
+  /**
+   * `r` sobre un error: asks the backend for the same thing again. Only when
+   * the last message of the chat is an error: otherwise the letter is typed.
+   */
+  retryLast() {
+    const chat = this.store.active
+    const ultimo = chat?.messages[chat.messages.length - 1]
+    const esError = ultimo && ultimo.role === 'system' && ultimo.parts[0]?.level === 'error'
+    if (!esError || !this.backend.retry(chat.id)) {
+      // nothing to retry: the letter goes into the box, as always
+      this.buffer.insert('r')
+      return this.afterEdit()
+    }
+    this.showToast('asking again', 'ok')
     this.scheduleRender()
   }
 

@@ -177,6 +177,7 @@ export function helpItems() {
     { label: 'Drag', desc: 'select text and copy it', shortcut: 'drag' },
     { label: 'CTRL+Up / Down', desc: 'select message', shortcut: 'ctrl+arrows' },
     { label: 'o', desc: 'expand/collapse the output of a tool', shortcut: 'o' },
+    { label: 'r', desc: 'ask again after an error (the chat says how)', shortcut: 'r' },
     { label: 'Up / Down', desc: 'prompt history', shortcut: 'up down' },
     { label: 'click / hold', desc: 'on an own message: revert · fork · copy menu', shortcut: 'mouse' },
     { label: 'Esc', desc: 'interrupt the stream or close a dialog', shortcut: 'esc' },

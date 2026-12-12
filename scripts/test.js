@@ -2646,6 +2646,35 @@ await okAsync('models that are not text are discarded', async () => {
   app.destroy()
 })
 
+await okAsync('an error always has a retry (r asks again)', async () => {
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.detectModels()
+  await type(app, '/model nvidia/llama-3.1-nemotron-70b-instruct\r')
+  // el API falla: el turno acaba en error
+  apiFail = true
+  await type(app, 'hola que falla\r')
+  assert.ok(await waitFor(() => app.store.active.messages.some((m) => m.parts?.[0]?.level === 'error'), 5000),
+    'el error llegó')
+  const err = app.store.active.messages.at(-1)
+  assert.match(err.parts[0].text, /^error nvidia\/.*$/)
+  assert.ok(err.parts[0].text.endsWith('r to retry'), `el error dice cómo reintentar: ${err.parts[0].text}`)
+  // `r` con la caja vacía: vuelve a preguntar lo mismo
+  apiFail = false
+  await type(app, 'r')
+  assert.ok(await waitFor(() => app.store.active.messages.some((m) => m.role === 'assistant'), 5000),
+    'se preguntó de nuevo')
+  assert.equal(app.store.active.messages.at(-1).parts.find((p) => p.type === 'text').text, 'Hola decail',
+    'la respuesta llega')
+  // y una `r` sin error detrás se escribe como cualquier letra
+  await type(app, 'r')
+  assert.equal(app.buffer.value, 'r')
+  forgetApiKey('nvidia')
+  app.destroy()
+})
+
 await okAsync('an invalid key is not saved', async () => {
   apiFail = true
   try {

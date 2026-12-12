@@ -19,7 +19,7 @@ import { serializeStore, LineCodec } from './protocol.js'
 /** Methods a frontend may call over the socket (everything else stays local) */
 const CALLABLE = new Set([
   'seed', 'send', 'enqueue', 'sendPending', 'interrupt', 'closeChat', 'clearChat',
-  'revert', 'fork', 'mergeQueued', 'newChat', 'setStatus', 'chdir', 'estimateUsage',
+  'revert', 'fork', 'mergeQueued', 'newChat', 'setStatus', 'chdir', 'estimateUsage', 'retry',
 ])
 /** Store methods a frontend may call over the socket */
 const CALLABLE_STORE = new Set([

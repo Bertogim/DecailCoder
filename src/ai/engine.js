@@ -20,6 +20,9 @@ import { apiKeyOf, providerById, streamChat } from './providers.js'
 /** Local provider: no key, no network: the simulated engine */
 export const LOCAL_PROVIDER = 'decail'
 
+/** Every error says how to try again (the chat answers with `r`) */
+export const RETRY_HINT = ' — r to retry'
+
 /**
  * Abort token of a turn. Besides `aborted` (what the backend looks at) it
  * carries the AbortController that cuts the HTTP request in flight: esc does
@@ -83,7 +86,8 @@ async function providerTurn(chat, userText, ctx, token, { provider, key, model }
     ctx.setStatus('ready', 'ok')
   } catch (err) {
     if (!token.aborted) {
-      chat.system(`error ${name}: ${err.message}`, 'error')
+      // an error ALWAYS carries its retry: `r` in the chat asks again
+      chat.system(`error ${name}: ${err.message}${RETRY_HINT}`, 'error')
       ctx.setStatus(`error ${name}`, 'err')
     }
   }
