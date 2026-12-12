@@ -16,7 +16,7 @@ import { planTabs } from '../src/ui/tabbar.js'
 import { WORKSPACE_COLORS } from '../src/state/store.js'
 import { themeNames } from '../themes/index.js'
 import { helpItems } from '../src/commands.js'
-import { apiKeyOf, forgetApiKey, setFetchImpl } from '../src/ai/providers.js'
+import { apiKeyOf, forgetApiKey, setFetchImpl, saveApiKey } from '../src/ai/providers.js'
 import { styleToSgr } from '../src/core/ansi.js'
 import { setClipboardReader } from '../src/core/clipboard.js'
 
@@ -2417,6 +2417,25 @@ await okAsync('a working key connects, detects the models and chooses the first 
   await type(app, '/connect\r')
   const fila = app.screen.toPlain().find((l) => l.includes('NVIDIA NIM') && l.includes('✓'))
   assert.ok(fila && fila.includes('connected · 2 models'), `the menu says it: ${JSON.stringify(fila)}`)
+  app.destroy()
+})
+
+await okAsync('the menu does not jump when the models arrive', async () => {
+  // con la clave guardada, /connect detecta los modelos y REFRESCA el menú:
+  // la fila marcada y el scroll se quedan donde estaban
+  const app = makeApp(100, 22) // pocas filas: la lista de tarjetas scrollea
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await type(app, '/connect\r')
+  const ov = app.store.overlay
+  ov.index = 3 // Together AI, abajo del todo
+  ov.scrollTop = 2
+  app.render()
+  assert.ok(await waitFor(() => app.detectedModels.length === 2, 3000), 'los modelos llegaron')
+  assert.equal(app.store.overlay.index, 3, 'la selección no se mueve')
+  assert.equal(app.store.overlay.scrollTop, 2, 'ni el scroll')
+  forgetApiKey('nvidia')
   app.destroy()
 })
 

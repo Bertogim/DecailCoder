@@ -214,7 +214,9 @@ export function renderOverlay(screen, t, overlay, width, height) {
   const rightEdge = boxW - 3
   const filas = all.map((it) => {
     const etiquetaW = Math.min(strWidth(it.label || ''), labelShare)
-    const dw = (it.shortcut ? rightEdge - strWidth(it.shortcut) : rightEdge) - dx - 2
+    // el hueco del atajo se reserva SIEMPRE: que aparezca o desaparezca un ✓
+    // no puede cambiar cuántas filas ocupa la descripción (la caja no salta)
+    const dw = rightEdge - dx - 2 - 2
     const descLines = it.desc && dw > 4 ? wrapKeep(it.desc, dw) : []
     return { it, labelW: etiquetaW, descLines, h: Math.max(1, descLines.length) }
   })

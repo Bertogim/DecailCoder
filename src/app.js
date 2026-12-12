@@ -1609,14 +1609,17 @@ export class App {
     } finally {
       this._detectando = false
     }
+    // el menú se refresca DONDE ESTABA: mismo índice y misma ventana, para que
+    // la llegada de los modelos no tire el scroll ni mueva la selección
     if (this.store.overlay?.type === 'connect') {
-      this.store.openOverlay(this.connectOverlay(this.store.overlay.index))
+      const antes = this.store.overlay
+      this.store.openOverlay(this.connectOverlay(antes.index, antes.scrollTop || 0))
     }
     this.scheduleRender()
   }
 
   /** Builds the provider menu (the state of each one is read from the keys) */
-  connectOverlay(index = 0) {
+  connectOverlay(index = 0, scrollTop = 0) {
     const items = PROVIDERS.map((p) => {
       const key = apiKeyOf(p.id)
       const found = this.detectedModels.filter((m) => m.provider === p.id)
@@ -1644,7 +1647,7 @@ export class App {
       }
     })
     // cards: one per provider, with the color of each company
-    return { type: 'connect', minWidth: 54, cards: true, index, scrollTop: 0, items }
+    return { type: 'connect', minWidth: 54, cards: true, index, scrollTop, items }
   }
 
   /** ⏎ (or a click) on a row of the provider menu */
