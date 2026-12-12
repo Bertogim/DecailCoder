@@ -15,7 +15,7 @@
 // ---------------------------------------------------------------------------
 
 import { runTurn as fakeRunTurn } from './fake.js'
-import { apiKeyOf, providerById, streamChat } from './providers.js'
+import { apiKeyOf, providerById, streamChat, esModeloVision } from './providers.js'
 
 /** Local provider: no key, no network: the simulated engine */
 export const LOCAL_PROVIDER = 'decail'
@@ -43,9 +43,17 @@ export class Token {
   }
 }
 
-/** The history of a chat as messages for the API (tools are not sent yet) */
-function messagesOf(chat) {
+/**
+ * The history of a chat as messages for the API (tools are not sent yet).
+ * A user message with pasted images travels with them: the text plus a part
+ * image_url per image, as the API of the vision models expects. If the model
+ * in use does NOT see, the images are left out and it is said so (once), so
+ * nothing is sent that the model cannot read.
+ * @param {boolean} vision does the model in use accept images?
+ */
+function messagesOf(chat, vision = true) {
   const out = []
+  let avisado = false
   for (const m of chat.messages) {
     const text = (m.parts || [])
       // a notice of the frontend (api:false) is for the user, not context
@@ -53,9 +61,24 @@ function messagesOf(chat) {
       .map((p) => p.text || '')
       .join('\n')
       .trim()
-    if (!text) continue
+    const imgs = Array.isArray(m.imgs) ? m.imgs : []
+    if (!text && !imgs.length) continue
     const role = m.role === 'assistant' ? 'assistant' : m.role === 'system' ? 'system' : 'user'
-    out.push({ role, content: text })
+    if (!imgs.length) {
+      out.push({ role, content: text })
+      continue
+    }
+    // con imágenes: el texto y una parte por imagen
+    if (!vision && !avisado) {
+      avisado = true
+      out.push({ role: 'system', content: '(the model in use does not see images: they were not sent)' })
+    }
+    const Partes = []
+    if (text) Partes.push({ type: 'text', text })
+    if (vision) {
+      for (const img of imgs) Partes.push({ type: 'image_url', image_url: { url: `data:${img.mime};base64,${img.data}` } })
+    }
+    out.push({ role, content: Partes.length ? Partes : text })
   }
   return out
 }
@@ -64,9 +87,9 @@ function messagesOf(chat) {
  * A real turn over the network: the answer streams into a text part of the
  * chat, chunk by chunk, exactly as the simulated engine does.
  */
-async function providerTurn(chat, userText, ctx, token, { provider, key, model }) {
+async function providerTurn(chat, userText, ctx, token, { provider, key, model, imgs = [] }) {
   const name = `${provider}/${model}`
-  ctx.setStatus(`asking ${name}…`, 'run')
+  ctx.setStatus(imgs.length ? `asking ${name} with an image…` : `asking ${name}…`, 'run')
   try {
     const msg = chat.assistant('')
     const part = msg.parts[0]
@@ -74,7 +97,7 @@ async function providerTurn(chat, userText, ctx, token, { provider, key, model }
       provider,
       key,
       model,
-      messages: messagesOf(chat),
+      messages: messagesOf(chat, esModeloVision(model)),
       signal: token.ctrl.signal,
       onChunk: (piece) => {
         part.text += piece
@@ -103,7 +126,7 @@ async function providerTurn(chat, userText, ctx, token, { provider, key, model }
 export function routerEngine({ getStore } = {}) {
   return {
     Token,
-    async runTurn(chat, userText, ctx, token) {
+    async runTurn(chat, userText, ctx, token, imgs = []) {
       const st = getStore ? getStore() : null
       const provider = providerById(st?.provider)
       const key = provider && provider.ready ? apiKeyOf(provider.id) : null
@@ -112,10 +135,11 @@ export function routerEngine({ getStore } = {}) {
           provider: provider.id,
           key,
           model: st?.model,
+          imgs,
         })
       }
       // no real one connected: the simulated engine answers, as always
-      return fakeRunTurn(chat, userText, ctx, token)
+      return fakeRunTurn(chat, userText, ctx, token, imgs)
     },
   }
 }

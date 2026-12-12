@@ -20,7 +20,7 @@ import { savePrefs, prefsVacios } from '../src/state/prefs.js'
 import { helpItems } from '../src/commands.js'
 import { apiKeyOf, forgetApiKey, setFetchImpl, saveApiKey } from '../src/ai/providers.js'
 import { styleToSgr } from '../src/core/ansi.js'
-import { setClipboardReader } from '../src/core/clipboard.js'
+import { setClipboardReader, setClipboardImageReader } from '../src/core/clipboard.js'
 
 let passed = 0
 let failed = 0
@@ -2366,6 +2366,8 @@ const API_SSE =
 
 let lastChatBody = null
 let apiFail = false
+// el API tarda en contestar (para probar el turno en curso)
+let apiLento = false
 
 const fakeFetch = async (url, init = {}) => {
   const u = String(url)
@@ -2375,6 +2377,13 @@ const fakeFetch = async (url, init = {}) => {
   }
   if (u.endsWith('/v1/chat/completions')) {
     if (apiFail) return { ok: false, status: 401, json: async () => ({ error: { message: 'invalid key' } }) }
+    if (apiLento) {
+      // tarda, pero un abort lo corta (como el fetch de verdad)
+      await new Promise((resolve, reject) => {
+        const t = setTimeout(resolve, 4000)
+        init.signal?.addEventListener('abort', () => { clearTimeout(t); reject(new Error('aborted')) })
+      })
+    }
     lastChatBody = JSON.parse(init.body)
     const enc = new TextEncoder()
     let sent = false
@@ -2958,6 +2967,78 @@ await okAsync('clicking a connected provider lets you disconnect it', async () =
   assert.equal(app.store.overlay?.type, 'connect', 'and the menu says it')
   assert.ok(app.store.overlay.items[0].desc.includes('needs an API key'), 'now it asks for a key')
   app.destroy()
+})
+
+await okAsync('pasting an image leaves [Image 1] and travels with the message', async () => {
+  savePrefs(prefsVacios())
+  const app = makeApp()
+  await app.start()
+  // el portapapeles tiene una imagen (no texto)
+  setClipboardReader(() => null)
+  setClipboardImageReader(() => ({ mime: 'image/png', data: 'iVBORw0KGgo=', bytes: 2048 }))
+  await type(app, '\x16') // ctrl+v
+  assert.equal(app.buffer.value, '[Image 1]', `el marcador quedó en la caja: ${JSON.stringify(app.buffer.value)}`)
+  assert.equal(app.imagenes.length, 1, 'y la imagen se queda enganchada al mensaje')
+  assert.ok(/Image 1/.test(app.toast.text) && /2 KB/.test(app.toast.text), `aviso: ${app.toast?.text}`)
+  // se envía con su texto
+  app.buffer.insert(' qué se ve en esta foto')
+  await type(app, '\r')
+  await new Promise((r) => setTimeout(r, 300))
+  const ultimo = app.store.active.messages.at(-1)
+  const mio = app.store.active.messages.filter((m) => m.role === 'user').at(-1)
+  assert.equal(mio.parts[0].text, '[Image 1] qué se ve en esta foto', 'el texto viaja con el marcador')
+  assert.equal(mio.imgs?.length, 1, 'y las imágenes con él')
+  assert.equal(mio.imgs[0].mime, 'image/png')
+  assert.equal(app.imagenes.length, 0, 'la caja se quedó sin imágenes')
+  setClipboardReader(null)
+  setClipboardImageReader(null)
+  app.destroy()
+})
+
+await okAsync('switching model mid-turn interrupts it and says so in the chat', async () => {
+  savePrefs(prefsVacios())
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.detectModels()
+  await type(app, '/model nvidia/llama-3.1-nemotron-70b-instruct\r')
+  // el API tarda: el turno queda en curso
+  apiLento = true
+  await type(app, 'hola que tarda\r')
+  assert.ok(await waitFor(() => app.store.active.busy, 3000), 'the turn is in course')
+  // cambiar de modelo a mitad: se interrumpe y queda en el chat
+  await type(app, '/model nvidia/meta/llama-3.3-70b-instruct\r')
+  assert.equal(app.store.model, 'meta/llama-3.3-70b-instruct', 'the model changed')
+  assert.ok(await waitFor(() => !app.store.active.busy, 3000), 'the answer was interrupted')
+  const aviso = app.store.active.messages.at(-1)
+  assert.match(aviso.parts[0].text, /switched model to .*the answer in course was interrupted/,
+    `quedó en el chat: ${aviso.parts[0].text}`)
+  assert.equal(aviso.role, 'system', 'un mensaje del sistema, que se queda')
+  apiLento = false
+  forgetApiKey('nvidia')
+  app.destroy()
+})
+
+await okAsync('favorites and recents are kept on disk (another session sees them)', async () => {
+  const salir = enCarpetaDePrueba()
+  savePrefs(prefsVacios())
+  const app = makeApp()
+  await app.start()
+  await type(app, '\x04')
+  const ov = app.store.overlay
+  ov.index = 0 // decail-1, el motor local
+  await type(app, 'f')
+  assert.deepEqual(app.prefs.favorites, ['decail/decail-1'])
+  app.destroy()
+  // otra sesión, otra ventana: siguen ahí (viven en prefs.json, no en el backend)
+  const app2 = makeApp()
+  await app2.start()
+  assert.deepEqual(app2.prefs.favorites, ['decail/decail-1'], 'los favoritos vuelven')
+  await type(app2, '/model decail-1\r')
+  assert.deepEqual(app2.prefs.recents, ['decail/decail-1'], 'y los recientes se guardan')
+  app2.destroy()
+  salir()
 })
 
 await okAsync('an invalid key is not saved', async () => {

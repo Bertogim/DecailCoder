@@ -42,6 +42,88 @@ export function setClipboardReader(fn) {
   lector = fn
 }
 
+/** Test seam: replaces the IMAGE reader (no clipboard in the tests) */
+let lectorImagen = null
+export function setClipboardImageReader(fn) {
+  lectorImagen = fn
+}
+
+/** Types of image the clipboard can carry, best first */
+const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/webp', 'image/gif']
+
+/** Command that LISTS what the clipboard has (wl-paste / xclip) */
+const LIST_TOOLS = [
+  { cmd: 'wl-paste', args: ['--list-types'], name: 'wl-paste' },
+  { cmd: 'xclip', args: ['-selection', 'clipboard', '-t', 'TARGETS', '-o'], name: 'xclip' },
+]
+
+/** Commands that READ an image, per type: wl-paste --type / xclip -t / pngpaste */
+function imageReadTool(tool, type) {
+  if (tool.name === 'wl-paste') return { cmd: tool.cmd, args: ['--type', type, '--no-newline'] }
+  if (tool.name === 'xclip') return { cmd: tool.cmd, args: ['-selection', 'clipboard', '-t', type, '-o'] }
+  return null
+}
+
+function defaultRunBuffer(cmd, args) {
+  return spawnSync(cmd, args, {
+    encoding: 'buffer',
+    timeout: 2000,
+    killSignal: 'SIGKILL',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  })
+}
+
+/**
+ * The IMAGE the clipboard has, or null when there is none (or no way to read
+ * it: OSC 52 writes, it does not read). It comes as { mime, data, bytes } with
+ * the bytes in base64, ready to travel in a message.
+ */
+export function readImageFromClipboard(deps = {}) {
+  if (lectorImagen) return lectorImagen()
+  const run = deps.run || defaultRunBuffer
+  const has = deps.hasCommand || hasCommand
+  for (const tool of LIST_TOOLS) {
+    if (!has(tool.cmd)) continue
+    let lista = null
+    try {
+      lista = run(tool.cmd, tool.args)
+    } catch {
+      continue
+    }
+    if (!lista || lista.status !== 0 || !lista.stdout) continue
+    const tipos = String(lista.stdout).split(/\s+/).map((s) => s.trim()).filter(Boolean)
+    const tipo = IMAGE_TYPES.find((t) => tipos.includes(t))
+    if (!tipo) return null // there is no image: there is text (or nothing)
+    const lector = imageReadTool(tool, tipo)
+    if (!lector) continue
+    try {
+      const img = run(lector.cmd, lector.args)
+      if (img && img.status === 0 && img.stdout && img.stdout.length) {
+        return {
+          mime: tipo,
+          data: Buffer.from(img.stdout).toString('base64'),
+          bytes: img.stdout.length,
+        }
+      }
+    } catch {
+      /* a clipboard that changes under our feet: nothing to read */
+    }
+    return null
+  }
+  // mac: pngpaste reads a PNG from the pasteboard
+  if (has('pngpaste')) {
+    try {
+      const img = run('pngpaste', ['-'])
+      if (img && img.status === 0 && img.stdout && img.stdout.length) {
+        return { mime: 'image/png', data: Buffer.from(img.stdout).toString('base64'), bytes: img.stdout.length }
+      }
+    } catch {
+      /* nothing to read */
+    }
+  }
+  return null
+}
+
 /** Is the command in the PATH? (never runs it) */
 export function hasCommand(cmd) {
   try {

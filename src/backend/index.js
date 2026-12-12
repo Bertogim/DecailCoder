@@ -400,11 +400,11 @@ export class Backend {
   }
 
   /** A message goes into the history and is answered when the AI is free */
-  deliver(chat, text) {
+  deliver(chat, text, imgs = []) {
     if (!chat) return
     this.deduceTitle(chat, text)
-    chat.user(text)
-    this.ready.push({ text, chatId: chat.id })
+    chat.user(text, imgs)
+    this.ready.push({ text, chatId: chat.id, imgs })
     this.dispatch()
     this.emit({ type: 'change', reason: 'send' })
   }
@@ -414,28 +414,28 @@ export class Backend {
    * and, with the AI busy, it waits as a GUIDE: it goes out with the next tool
    * result or when the turn ends, whichever comes first.
    */
-  send(chatId, text) {
+  send(chatId, text, imgs = []) {
     const chat = this.chatById(chatId)
     if (!chat) return
     this.deduceTitle(chat, text)
     if (chat.busy) {
-      this.pending.push({ text, kind: 'hint', chatId: chat.id, at: Date.now() })
+      this.pending.push({ text, kind: 'hint', chatId: chat.id, at: Date.now(), imgs })
       this.setStatus(this.pendingSummary(chat.id), 'warn')
       return
     }
-    this.deliver(chat, text)
+    this.deliver(chat, text, imgs)
   }
 
   /** ^⏎: queued message. When the AI is busy it waits; otherwise it goes out now. */
-  enqueue(chatId, text) {
+  enqueue(chatId, text, imgs = []) {
     const chat = this.chatById(chatId)
     if (!chat) return
     if (chat.busy) {
-      this.pending.push({ text, kind: 'queued', chatId: chat.id, at: Date.now() })
+      this.pending.push({ text, kind: 'queued', chatId: chat.id, at: Date.now(), imgs })
       this.setStatus(this.pendingSummary(chat.id), 'warn')
     } else {
       // free: it goes out now
-      this.deliver(chat, text)
+      this.deliver(chat, text, imgs)
     }
     this.emit({ type: 'change', reason: 'enqueue' })
   }
@@ -519,7 +519,7 @@ export class Backend {
           continue
         }
         this.ready.splice(i, 1)
-        void this.runTurnFor(chat, item.text)
+        void this.runTurnFor(chat, item.text, item.imgs)
       }
     } finally {
       this.dispatching = false
@@ -527,7 +527,7 @@ export class Backend {
   }
 
   /** A reply turn over a chat: the engine does the work, the backend drives it */
-  async runTurnFor(chat, text) {
+  async runTurnFor(chat, text, imgs = []) {
     const token = new this.engine.Token()
     this.token = token
     chat.token = token
@@ -540,7 +540,7 @@ export class Backend {
       setStatus: (text, kind) => this.setStatus(text, kind),
     }
     try {
-      await this.engine.runTurn(chat, text, ctx, token)
+      await this.engine.runTurn(chat, text, ctx, token, imgs)
     } catch (err) {
       // an error ALWAYS carries its retry: `r` in the chat asks again
       chat.system('error: ' + err.message + RETRY_HINT, 'error')
@@ -576,8 +576,8 @@ export class Backend {
     const next = this.pending.find((p) => p.chatId === chat.id && p.kind === 'queued')
     if (next) {
       this.pending = this.pending.filter((p) => p !== next)
-      chat.user(next.text)
-      this.ready.push({ text: next.text, chatId: chat.id })
+      chat.user(next.text, next.imgs)
+      this.ready.push({ text: next.text, chatId: chat.id, imgs: next.imgs })
     }
   }
 
@@ -587,8 +587,8 @@ export class Backend {
     if (!hints.length) return
     this.pending = this.pending.filter((p) => !hints.includes(p))
     for (const h of hints) {
-      chat.user(h.text)
-      this.ready.push({ text: h.text, chatId: chat.id })
+      chat.user(h.text, h.imgs)
+      this.ready.push({ text: h.text, chatId: chat.id, imgs: h.imgs })
     }
     this.notice(hints.length === 1 ? 'hint sent' : `${hints.length} hints sent`, 'ok')
     this.emit({ type: 'change', reason: 'hints' })

@@ -74,9 +74,15 @@ export class Chat {
     return message
   }
 
-  /** User message */
-  user(text) {
-    return this.add(makeMessage('user', [textPart(text)]))
+  /**
+   * User message. `imgs` are the images pasted with it ([Image 1], [Image 2]…):
+   * they are the text of the marker, and here they travel as data for the
+   * models that SEE.
+   */
+  user(text, imgs = []) {
+    const msg = this.add(makeMessage('user', [textPart(text)]))
+    if (Array.isArray(imgs) && imgs.length) msg.imgs = imgs.map((i) => ({ ...i }))
+    return msg
   }
 
   /** Assistant message (accepts parts or text) */

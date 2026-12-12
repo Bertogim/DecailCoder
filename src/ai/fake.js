@@ -61,7 +61,7 @@ function pickScript(text) {
  * @param {object} ctx {emit, setStatus}
  * @param {Token} token
  */
-export async function runTurn(chat, userText, ctx, token) {
+export async function runTurn(chat, userText, ctx, token, imgs = []) {
   const kind = pickScript(userText)
 
   // 1) "thinking"
@@ -171,7 +171,7 @@ export async function runTurn(chat, userText, ctx, token) {
     default:
       await streamText(
         part,
-        `Understood: *${truncateLine(userText, 48)}*\n\nI start by locating the files involved and then I propose the change to you.`,
+        `Understood: *${truncateLine(userText, 48)}*${imgs.length ? `, with ${imgs.length} image${imgs.length === 1 ? '' : 's'} ([Image])` : ''}\n\nI start by locating the files involved and then I propose the change to you.`,
         ctx, token,
       )
       const tp = toolPart({ name: 'glob', title: '**/*.js', status: 'ok', meta: `${FILES.length} files`, output: FILES.join('\n') })

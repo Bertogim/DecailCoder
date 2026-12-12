@@ -17,14 +17,14 @@ import { TextBuffer } from './ui/editor.js'
 import { matchCommands, commands, runCommand, helpItems } from './commands.js'
 import { AGENTS, agentById, nextAgent } from './agents.js'
 import { fileTree } from './ai/fake.js'
-import { PROVIDERS, providerById, apiKeyOf, saveApiKey, forgetApiKey, listModels } from './ai/providers.js'
+import { PROVIDERS, providerById, apiKeyOf, saveApiKey, forgetApiKey, listModels, esModeloVision } from './ai/providers.js'
 import { themes } from '../themes/index.js'
 import {
   ENTER_ALT, EXIT_ALT, HIDE_CURSOR, SHOW_CURSOR, MOUSE_ON, MOUSE_OFF, BRACKET_PASTE_ON, BRACKET_PASTE_OFF,
   KEYBOARD_ENHANCED_ON, KEYBOARD_ENHANCED_OFF,
 } from './core/ansi.js'
 import { truncate, strWidth } from './core/text.js'
-import { copyToClipboard, readFromClipboard } from './core/clipboard.js'
+import { copyToClipboard, readFromClipboard, readImageFromClipboard } from './core/clipboard.js'
 import { renderToasts } from './ui/toast.js'
 import { Backend } from './backend/index.js'
 import { listDirs, parentDir, shortPath, toAbsDir, isDir, baseName } from './state/fsdir.js'
@@ -127,6 +127,8 @@ export class App {
     this.detectedModels = []
     // the search bar of the model picker (it opens empty, always)
     this.modeloQuery = new TextBuffer('')
+    // images pasted in the box, of the message being written: they leave with it
+    this.imagenes = []
     // groups unfolded in the model picker (the one in use is, by default)
     this.modeloGrupos = new Map()
     // favorites and recents: the taste of the user, on disk
@@ -441,7 +443,8 @@ export class App {
   /**
    * ⌃V / ⌃⇧V. The keyboard protocol (which ⇧⏎ needs) reports the shortcut to
    * the app instead of letting the terminal paste, so the clipboard is read
-   * here, with the same tools the copy uses.
+   * here, with the same tools the copy uses. If what there is in the clipboard
+   * is an IMAGE, it goes in as its marker: [Image 1], [Image 2]...
    */
   pegarDelPortapapeles() {
     const texto = readFromClipboard()
@@ -450,7 +453,31 @@ export class App {
       this.showToast('pasted', 'ok')
       return
     }
+    const imagen = readImageFromClipboard()
+    if (imagen) {
+      this.pegarImagen(imagen)
+      return
+    }
     this.showToast('cannot read the clipboard (needs xclip, xsel, wl-paste or pbpaste)', 'warn')
+  }
+
+  /**
+   * An image pasted in the box goes in as its marker ([Image N]) and stays
+   * attached to the message that is being written: it travels with it (the
+   * models that SEE are the ones that can read it).
+   */
+  pegarImagen(imagen) {
+    const n = this.imagenes.length + 1
+    this.imagenes.push(imagen)
+    this.buffer.insert(`[Image ${n}]`)
+    this.syncInputHeight()
+    this.afterEdit()
+    const kb = Math.round(imagen.bytes / 1024)
+    const ve = esModeloVision(this.store.model)
+    this.showToast(
+      `[Image ${n}] — ${kb} KB${ve ? '' : ' (the current model does not see images: pick one with a V)'}`,
+      ve ? 'ok' : 'warn',
+    )
   }
 
   /**
@@ -1310,6 +1337,7 @@ export class App {
           color: p?.color,
           // on the right: who serves it, and the ✓ of the one in use
           shortcut: marcas,
+          vision: esModeloVision(m.id),
         }
       }),
     })
@@ -1729,10 +1757,11 @@ export class App {
       grupos.get(m.provider).push(m)
     }
 
-    /** a row of a model: with its color, the ★ of a favorite and the ✓ of
-   * the one in use */
+    /** a row of a model: with its color, the ★ of a favorite, the ✓ of the
+   * one in use and the V of the ones that SEE */
     const filaModelo = (m, { grupo, depth, color, fav = false }) => {
       const clave = `${m.provider}/${m.id}`
+      // a vision model: the picker marks it with a bright V
       const marcas = [
         fav || this.prefs.favorites.includes(clave) ? '★' : '',
         clave === actual ? '✓' : '',
@@ -1748,6 +1777,8 @@ export class App {
         depth,
         color,
         shortcut: marcas,
+        // the ones that accept an image carry their V (see overlays.js)
+        vision: esModeloVision(m.id),
       }
     }
 
@@ -1834,7 +1865,7 @@ export class App {
         .map((m) => filaModelo(m, { grupo: m.provider, depth: 0, color: providerById(m.provider)?.color }))
       return {
         type: 'models',
-        minWidth: 56,
+        minWidth: 64,
         labelShare: 0.9,
         index: 0,
         scrollTop: 0,
@@ -1852,8 +1883,9 @@ export class App {
     if (index === -1) index = Math.max(0, items.findIndex((i) => i.group && i.provider === this.store.provider))
     return {
       type: 'models',
-      minWidth: 56,
-      // long labels (model ids): the label column takes almost the whole box
+      // long labels (model ids): the box is wide so they fit whole, next to
+      // their marks (★ ✓ V)
+      minWidth: 64,
       labelShare: 0.9,
       index: Math.max(0, index),
       scrollTop,
@@ -1892,8 +1924,17 @@ export class App {
     // is nothing to search for
     this.modeloQuery.value = ''
     this.modeloQuery.cx = 0
-    // a NOTICE: it is read in the chat, but it is not context for the model
-    this.store.active?.notice(`switched model to ${clave}`)
+    // a NOTICE: it is read in the chat, but it is not context for the model.
+    // If the chat was answering, that answer is interrupted and it is SAID in
+    // the chat (a system message that stays), not only in the status line
+    const chat = this.store.active
+    if (chat?.busy) {
+      this.backend.interrupt(chat.id)
+      chat.system(`switched model to ${clave} — the answer in course was interrupted`, 'info')
+      this.setStatus(`model ${clave} (interrupted)`, 'warn')
+      return true
+    }
+    chat?.notice(`switched model to ${clave}`)
     return true
   }
 
@@ -2612,7 +2653,8 @@ export class App {
     this.historyIndex = -1
     const chat = this.store.active
     if (!chat) return
-    this.backend.enqueue(chat.id, text)
+    this.backend.enqueue(chat.id, text, this.imagenes)
+    this.imagenes = []
     this.scheduleRender()
   }
 
@@ -2668,8 +2710,9 @@ export class App {
 
     // the text goes to the backend: it decides between sending it right away
     // or leaving it as a GUIDE while the AI is busy (it then goes out with the
-    // next tool result or when the turn ends)
-    this.backend.send(chat.id, text)
+    // next tool result or when the turn ends). The pasted images go with it
+    this.backend.send(chat.id, text, this.imagenes)
+    this.imagenes = []
     this.scheduleRender()
   }
 

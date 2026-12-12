@@ -63,3 +63,10 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 ## Desconectar proveedor
 
 - [x] 26. si hago clic en un proovedor ya conectado me deje desconectarlo (el clic abre el menú del proveedor: `models` para elegir con cuál contesta, `disconnect` para olvidar su clave)
+
+## Visión e imágenes
+
+- [x] 27. los modelos con visión con una V brillante en /models; con la fila marcada pone "visión" (los que aceptan imágenes se detectan por su id: `vl`, `vlm`, `vision`, VILA; la V va en el color de acento del tema)
+- [x] 28. soporte de imágenes: si pegas una, sale como [Image 1] en la caja y viaja con el mensaje (⌃V lee la imagen del portapapeles, la marca como [Image N] y la manda al API como parte `image_url`; si el modelo no ve, avisa y no la manda)
+- [x] 29. al cambiar de modelo con una respuesta en curso, se interrumpe y queda un mensaje del sistema en el chat ("switched model to … — the answer in course was interrupted"), no solo el textito de la barra de estado
+- [x] 30. que los favoritos y los recientes se guarden (viven en prefs.json de la carpeta de datos: no dependen del backend; comprobado entre sesiones) y daemon reinicializado (parado: el siguiente arranque estrena el código nuevo)

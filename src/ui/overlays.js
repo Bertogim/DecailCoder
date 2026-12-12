@@ -330,11 +330,23 @@ export function renderOverlay(screen, t, overlay, width, height) {
     }
     screen.text(bx + (it.color ? 7 : 5) + indent, rowY, it.label,
       { fg, bg: rowBg, bold: selected || !!it.group }, labelW)
+    // a shortcut on the right (the ✓ of the current model, a ★...) and, after it,
+    // the bright V of a model that SEES: with the row marked it reads "visión"
+    const vision = it.vision ? (selected ? ' visión' : ' V') : ''
     if (it.shortcut) {
-      screen.text(bx + rightEdge - strWidth(it.shortcut), rowY, it.shortcut, {
-        fg: selected ? p.selected : p.shortcut,
+      screen.text(
+        bx + rightEdge - strWidth(it.shortcut) - (vision ? strWidth(vision) + 1 : 0),
+        rowY, it.shortcut,
+        { fg: selected ? p.selected : p.shortcut, bg: rowBg },
+      )
+    }
+    if (vision) {
+      // the V of vision: bright (the accent of the theme) and bold
+      screen.text(bx + rightEdge - strWidth(vision), rowY, vision, {
+        fg: selected ? p.selected : t.info.accent,
         bg: rowBg,
-      })
+        bold: true,
+      }, strWidth(vision))
     }
     // the description starts on the same row and continues on the ones below
     for (let l = 0; l < descLines.length; l++) {

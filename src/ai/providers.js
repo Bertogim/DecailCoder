@@ -167,13 +167,27 @@ const http = (input, init) => (fetchImpl || fetch)(input, init)
 /**
  * Families of model that are NOT text: embeddings, rerankers, image, audio…
  * The API lists them all together, and the picker is only for what answers
- * with text, so they are discarded before reaching the list.
+ * with text, so they are discarded before reaching the list. (VILA is NOT
+ * here: it answers text given an image, so it is a text model with vision.)
  */
-const NO_TEXTO = /(embed|rerank|bge|clip|ocr|whisper|parakeet|canary|tts|segmentation|segformer|detr|diffusion|florence|nougat|e5-v|vit-|sam-|paligemma|cosmos|vila)/i
+const NO_TEXTO = /(embed|rerank|bge|clip|ocr|whisper|parakeet|canary|tts|segmentation|segformer|detr|diffusion|florence|nougat|e5-v|vit-|sam-|paligemma|cosmos)/i
 
 /** Is this model id one that answers with text? */
 export function esModeloDeTexto(id) {
   return !NO_TEXTO.test(String(id || ''))
+}
+
+/**
+ * And does it SEE? A vision model answers text given an image: they carry
+ * "vl", "vlm" or "vision" between separators in their id (nemotron-...-vl-...,
+ * llama-3.2-11b-vision-instruct), or they are VILA. The picker marks them with
+ * a bright V, and they are the ones that accept an image pasted in the box.
+ */
+const VISION = /(?:^|[-_/])(?:vl|vlm|vision)(?:$|[-_/])|vila/i
+
+/** Is this model id one that accepts images? */
+export function esModeloVision(id) {
+  return VISION.test(String(id || ''))
 }
 
 // --- NVIDIA NIM -----------------------------------------------------------
