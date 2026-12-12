@@ -15,11 +15,14 @@ export const AGENTS = [
     id: 'build',
     name: 'build',
     desc: 'reads and writes: applies the changes',
+    // its own color: it paints its row in /agent and the footer
+    color: '#7ee0b8',
   },
   {
     id: 'plan',
     name: 'plan',
     desc: 'read only: proposes before touching anything',
+    color: '#b48ef7',
   },
 ]
 

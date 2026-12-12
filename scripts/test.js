@@ -323,12 +323,12 @@ await okAsync('the chips of the bottom bar are buttons: click, hover and hold', 
   assert.equal(app.store.overlay?.type, 'models')
   await type(app, '\x1b') // esc
   app.render()
-  // and the mode chip toggles build/plan
+  // and the mode chip opens /agent: a mode is chosen, not switched by accident
   const mode = app.footerZones.find((z) => z.id === 'mode')
-  const before = app.store.agent
   await type(app, `\x1b[<0;${mode.x + 2};${fy + 1}M`)
   await type(app, `\x1b[<0;${mode.x + 2};${fy + 1}m`)
-  assert.notEqual(app.store.agent, before, 'the mode chip toggles build/plan')
+  assert.equal(app.store.overlay?.type, 'agents', 'the mode chip opens /agent')
+  await type(app, '\x1b')
   app.destroy()
 })
 

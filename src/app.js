@@ -1207,6 +1207,10 @@ export class App {
       id: a.id,
       label: a.name,
       desc: a.desc,
+      // each agent with its own color, like the providers in /model (a full
+      // square: the color of a mode is seen at a glance)
+      color: a.color,
+      swatch: true,
       // a ✓ marks the one in charge, on the right of the row
       shortcut: a.id === this.store.agent ? '✓' : '',
     }))
@@ -1227,10 +1231,11 @@ export class App {
     this.store.closeOverlay()
   }
 
-  /** Click on a chip of the bottom bar: the model chip opens the picker, the mode chip toggles build/plan */
+  /** Click on a chip of the bottom bar: the model chip opens the picker, the
+   * mode chip OPENS /agent: choosing a mode is not switched by accident */
   chipClick(id) {
     if (id === 'model') this.openModelPicker()
-    else if (id === 'mode') this.toggleAgent()
+    else if (id === 'mode') this.openAgentPicker()
   }
 
   newChat() {
