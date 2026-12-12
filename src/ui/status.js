@@ -5,7 +5,7 @@
 //   provider/model   ·   mode   ·   path   ·   theme   ·   context/tokens
 // ---------------------------------------------------------------------------
 
-import { strWidth } from '../core/text.js'
+import { strWidth, truncate } from '../core/text.js'
 import { buttonMood } from '../core/ansi.js'
 
 /**
@@ -103,26 +103,25 @@ export function renderFooter(screen, t, rect, state = {}) {
   zones.push({ id: 'mode', x: modeX, y, w: strWidth(`${t.glyphs.arrow} ${mode}`) + 3 })
 
   // --- environment data, well spaced --------------------------------------
-  // they are added while they fit: on a narrow terminal they drop off
-  const candidates = []
-  if (state.cwd) candidates.push(state.cwd)
-  if (state.context !== undefined && state.context !== null) candidates.push(`ctx ${state.context}%`)
-  if (state.tokens) candidates.push(state.tokens)
-
-  const room = w - col - 4
-  if (candidates.length && room > 8) {
-    const sep = '   ·   '
-    const info = []
-    let used = 0
-    for (const item of candidates) {
-      const cost = (info.length ? strWidth(sep) : 0) + strWidth(item)
-      if (used + cost > room) break
-      info.push(item)
-      used += cost
-    }
-    if (info.length) {
-      screen.text(col + 2, y, '   ' + info.join(sep), { fg: t.footer.key, bg: t.footer.bg }, room)
-    }
+  // the path and the context used (234K/1M) are ALWAYS there: on a narrow
+  // terminal the PATH is the one that shortens, never the usage
+  const sep = '   ·   '
+  const uso = String(state.uso || '')
+  let ruta = String(state.cwd || '')
+  const sitio = w - col - 2
+  let pieza = ruta
+  if (uso) pieza = ruta ? `${ruta}${sep}${uso}` : uso
+  if (strWidth(pieza) > sitio && uso) {
+    // no cabe entero: la ruta se recorta hasta que el uso quepa
+    const paraRuta = sitio - strWidth(sep) - strWidth(uso)
+    ruta = paraRuta >= 4 ? truncate(ruta, paraRuta) : ''
+    pieza = ruta ? `${ruta}${sep}${uso}` : uso
+  } else if (strWidth(pieza) > sitio) {
+    ruta = truncate(ruta, Math.max(0, sitio))
+    pieza = ruta
+  }
+  if (pieza) {
+    screen.text(x + w - 1 - strWidth(pieza), y, pieza, { fg: t.footer.key, bg: t.footer.bg }, sitio)
   }
 
   return zones

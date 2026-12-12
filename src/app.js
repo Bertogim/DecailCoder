@@ -39,6 +39,17 @@ const PENDING_BUTTONS = ['merge', 'confirm', 'cancel']
 /** Name of a workspace from its folder (last segment of the path) */
 const nombreDesdeRuta = (dir) => Store.slug(baseName(dir)) || 'ws'
 
+/** Context window assumed for the footer (234K/1M) until each model declares
+ * its own: the number of the model is not in the API of the list */
+const CONTEXT_WINDOW = 1_000_000
+
+/** A number, short: 840 -> "840", 234000 -> "234K", 1200000 -> "1.2M" */
+function fmtCompact(n) {
+  if (n < 1000) return String(n)
+  if (n < 1_000_000) return `${Math.round(n / 100) / 10}K`
+  return `${Math.round(n / 100_000) / 10}M`
+}
+
 /**
  * Is this mouse event inside that rectangle? The coordinates of the mouse go
  * in base 1 and those of the rectangle in base 0, so one cell of margin is
@@ -324,12 +335,11 @@ export class App {
       model: this.store.model,
       mode: this.store.agent,
       modeColor: this.store.agent === 'plan' ? t.info.plan : t.buttonToggle.onBg,
+      // the theme and the workspace are not shown at the bottom (they are in
+      // the tab bar and the CTRL+G picker); the path and the context used
+      // (234K/1M) are ALWAYS there
       cwd: this.shortCwd(),
-      // the theme is no longer shown at the bottom: it lives in the picker (CTRL+G)
-      // and the workspace is not either: it is already up there, in the tab bar
-      // tokens/context come from the backend: it is the one that knows the chats
-      context: this.backend.usage.context ? Math.round(this.backend.usage.context) : undefined,
-      tokens: this.backend.usage.tokens ? formatTokens(this.backend.usage.tokens) : '',
+      uso: `${fmtCompact(this.backend.usage.tokens)}/${fmtCompact(CONTEXT_WINDOW)}`,
       hoverChip: CHIPS.includes(this.hoverBtn) ? this.hoverBtn : null,
       heldChip: CHIPS.includes(this.heldBtn) ? this.heldBtn : null,
     })

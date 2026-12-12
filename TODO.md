@@ -44,7 +44,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 
 ## Ruta y contexto
 
-- [ ] 20. Que siempre se vea la ruta y el contexto usado, así: 234K/1M (números de ejemplo)
+- [x] 20. Que siempre se vea la ruta y el contexto usado, así: 234K/1M (números de ejemplo) (la barra de abajo siempre lleva la ruta y `usado/ventana`; en terminal estrecha lo que se acorta es la ruta, el uso no se cae)
 
 ## /cd
 

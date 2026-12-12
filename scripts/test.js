@@ -286,6 +286,23 @@ await okAsync('the bottom bar shows provider/model and mode, no shortcuts', asyn
   app.destroy()
 })
 
+await okAsync('the path and the context used are always at the bottom', async () => {
+  const app = makeApp()
+  await app.start()
+  const footer = app.screen.toPlain().at(-1)
+  // la ruta y el contexto usado (234K/1M: usado / ventana)
+  assert.match(footer, /\/1M\b/, `the used context is there: ${JSON.stringify(footer)}`)
+  assert.match(footer, /~\/Escritorio/, `the path is there: ${JSON.stringify(footer)}`)
+  // y en una terminal estrecha también: lo que se acorta es la ruta
+  const estrecho = makeApp(48, 24)
+  await estrecho.start()
+  const f2 = estrecho.screen.toPlain().at(-1)
+  assert.match(f2, /\/1M\b/, `the context does not fall: ${JSON.stringify(f2)}`)
+  assert.ok(strWidth(f2) <= 48, 'it does not overflow')
+  estrecho.destroy()
+  app.destroy()
+})
+
 await okAsync('the chips of the bottom bar are buttons: click, hover and hold', async () => {
   const app = makeApp()
   await app.start()
