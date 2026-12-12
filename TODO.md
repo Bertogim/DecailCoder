@@ -91,3 +91,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 ## Nada de código ni tabla cortados
 
 - [x] 39. En código y tablas el texto de la IA nunca acaba en `…`: una línea de código que no cabe **envuelve** a la fila siguiente dentro de la caja (conservando los colores de sintaxis y la caja cuadrada), y una celda de tabla que no cabe envuelve también (un `<br>` de la celda es un salto de línea real)
+
+## Ruta clicable
+
+- [x] 40. Si clicas abajo en la ruta actual, se abre /cd (la ruta de la barra de abajo es un botón: con el ratón encima se pinta como enlace y un clic abre el navegador de carpetas; el `56/1M` de al lado sigue sin ser clicable)

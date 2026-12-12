@@ -380,8 +380,9 @@ await okAsync('the chips of the bottom bar are buttons: click, hover and hold', 
   const fy = app.currentLayout().footer.y
   assert.deepEqual(
     app.footerZones.map((z) => z.id),
-    ['model', 'mode'],
-    'renderFooter must return the two clickable chips',
+    // los chips (modelo, modo, think si el modelo piensa) y la ruta, que abre /cd
+    ['model', 'mode', 'cwd'],
+    'the clickable things of the bottom bar',
   )
   const model = app.footerZones.find((z) => z.id === 'model')
   const bgOf = (x) => app.screen.cells[fy][x].key.split('|')[1]
@@ -3313,6 +3314,29 @@ await okAsync('the scroll snaps to messages, softly', async () => {
   // y vuelve al final con page down
   await type(app, '\x1b[6~')
   assert.equal(app.store.active.scroll, 0, 'back to the end')
+  app.destroy()
+})
+
+await okAsync('a clic en la ruta de abajo abre /cd', async () => {
+  const app = makeApp()
+  await app.start()
+  app.render()
+  const fy = app.currentLayout().footer.y
+  const ruta = app.footerZones.find((z) => z.id === 'cwd')
+  assert.ok(ruta, 'la ruta es clicable')
+  assert.ok(app.shortCwd().startsWith('~') || app.shortCwd().length > 0)
+  // hover: se pinta como un enlace (para que se vea que se puede pulsar)
+  const plano = app.screen.cells[fy][ruta.x].key.split('|')[0]
+  await type(app, `\x1b[<35;${ruta.x + 2};${fy + 1}M`)
+  assert.equal(app.hoverBtn, 'cwd')
+  app.render()
+  const hover = app.screen.cells[fy][ruta.x].key.split('|')[0]
+  assert.notEqual(plano, hover, 'con el ratón encima cambia de color')
+  // clic: se abre el navegador de carpetas
+  await type(app, `\x1b[<0;${ruta.x + 2};${fy + 1}M`)
+  await type(app, `\x1b[<0;${ruta.x + 2};${fy + 1}m`)
+  assert.equal(app.store.overlay?.type, 'cd', 'abre /cd')
+  await type(app, '\x1b')
   app.destroy()
 })
 

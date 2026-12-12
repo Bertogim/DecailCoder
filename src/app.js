@@ -31,8 +31,9 @@ import { listDirs, parentDir, shortPath, toAbsDir, isDir, baseName } from './sta
 import { dataPaths } from './state/paths.js'
 import { loadPrefs, savePrefs, toggleEn } from './state/prefs.js'
 
-/** Chips of the bottom bar (clickable: model picker / mode toggle) */
-const CHIPS = ['model', 'mode', 'think']
+/** What is clickable in the bottom bar: the chips (model / mode / think) and
+ * the current path, which opens /cd */
+const CHIPS = ['model', 'mode', 'think', 'cwd']
 /** Buttons of the pending windows (⧉ / ✓ / ✗) */
 const PENDING_BUTTONS = ['merge', 'confirm', 'cancel']
 
@@ -1338,6 +1339,8 @@ export class App {
     if (id === 'model') this.openModelPicker()
     else if (id === 'mode') this.openAgentPicker()
     else if (id === 'think') this.openThinkPicker()
+    // a clic en la ruta de abajo: el navegador de carpetas (/cd)
+    else if (id === 'cwd') this.openCd()
   }
 
   /** Picker of the thinking levels of the model in use (none/low/medium/high) */

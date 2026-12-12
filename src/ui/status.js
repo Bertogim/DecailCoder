@@ -132,7 +132,20 @@ export function renderFooter(screen, t, rect, state = {}) {
     pieza = ruta
   }
   if (pieza) {
-    screen.text(x + w - 1 - strWidth(pieza), y, pieza, { fg: t.footer.key, bg: t.footer.bg }, sitio)
+    const xPieza = x + w - 1 - strWidth(pieza)
+    // la ruta es un BOTÓN: un clic abre /cd. Con el ratón encima se pinta como
+    // un enlace, para que se vea que se puede pulsar
+    const modo = state.hoverChip === 'cwd' || state.heldChip === 'cwd'
+    if (ruta) {
+      screen.text(xPieza, y, ruta, { fg: modo ? t.buttonPrimary.bg : t.footer.key, bg: t.footer.bg }, strWidth(ruta))
+      const resto = pieza.slice(strWidth(ruta))
+      if (resto) {
+        screen.text(xPieza + strWidth(ruta), y, resto, { fg: t.footer.key, bg: t.footer.bg }, strWidth(resto))
+      }
+      zones.push({ id: 'cwd', x: xPieza, y, w: strWidth(ruta) })
+    } else {
+      screen.text(xPieza, y, pieza, { fg: t.footer.key, bg: t.footer.bg }, sitio)
+    }
   }
 
   return zones
