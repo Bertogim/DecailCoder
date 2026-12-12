@@ -165,6 +165,46 @@ const http = (input, init) => (fetchImpl || fetch)(input, init)
 // --- what the API lists ---------------------------------------------------
 
 /**
+ * Fields with which an API can SAY what a model does, instead of leaving it to
+ * be guessed from the name. NVIDIA does not send them (its /models only has
+ * id and owned_by), but the OpenAI-compatible ones that do use names like
+ * these: OpenRouter (architecture.modality, architecture.input_modalities,
+ * supported_parameters), and others (modalities, capabilities, input).
+ */
+const CAMPOS_MODALIDAD = [
+  'modalities', 'modality', 'input_modalities', 'inputModalities',
+  'input', 'capabilities', 'architecture', 'supported_parameters', 'supportedParameters',
+]
+
+/** Reads a field, however nested, of the raw entry (architecture.modality…) */
+function campo(raw, ruta) {
+  let v = raw
+  for (const parte of ruta.split('.')) {
+    if (!v || typeof v !== 'object') return undefined
+    v = v[parte]
+  }
+  return v
+}
+
+/** Every string the raw entry says about what the model takes in */
+function textosDe(raw) {
+  const out = []
+  for (const nombre of CAMPOS_MODALIDAD) {
+    const v = campo(raw, nombre)
+    if (typeof v === 'string') out.push(v)
+    else if (Array.isArray(v)) out.push(...v.map((x) => (typeof x === 'string' ? x : JSON.stringify(x))))
+    else if (v && typeof v === 'object') {
+      for (const [k, x] of Object.entries(v)) {
+        out.push(k)
+        if (typeof x === 'string') out.push(x)
+        else if (Array.isArray(x)) out.push(...x.map((y) => (typeof y === 'string' ? y : JSON.stringify(y))))
+      }
+    }
+  }
+  return out.join(' ').toLowerCase()
+}
+
+/**
  * Families of model that are NOT text: embeddings, rerankers, image, audio…
  * The API lists them all together, and the picker is only for what answers
  * with text, so they are discarded before reaching the list. (VILA is NOT
@@ -172,35 +212,52 @@ const http = (input, init) => (fetchImpl || fetch)(input, init)
  */
 const NO_TEXTO = /(embed|rerank|bge|clip|ocr|whisper|parakeet|canary|tts|segmentation|segformer|detr|diffusion|florence|nougat|e5-v|vit-|sam-|paligemma|cosmos)/i
 
-/** Is this model id one that answers with text? */
-export function esModeloDeTexto(id) {
-  return !NO_TEXTO.test(String(id || ''))
+/**
+ * Is it a text model? If the API SAYS what it takes in, that wins; if not
+ * (NVIDIA says nothing), the name is read — it is the only thing left.
+ * @param {string|object} modelo the id, or a model of the list (with its raw)
+ */
+export function esModeloDeTexto(modelo, raw = null) {
+  const metadatos = textosDe(raw ?? (typeof modelo === 'object' ? modelo?.raw : null))
+  if (metadatos) return !NO_TEXTO.test(metadatos) || /text|chat|completion/.test(metadatos)
+  return !NO_TEXTO.test(String(typeof modelo === 'object' ? modelo?.id : modelo || ''))
 }
 
 /**
- * And does it SEE? A vision model answers text given an image: they carry
- * "vl", "vlm" or "vision" between separators in their id (nemotron-...-vl-...,
- * llama-3.2-11b-vision-instruct), or they are VILA. The picker marks them with
- * a bright V, and they are the ones that accept an image pasted in the box.
+ * And does it SEE? A vision model answers text given an image. FIRST what the
+ * API says about it (if it says anything: modalities, capabilities…); only if
+ * it says nothing — NVIDIA— the name is read ("vl", "vlm", "vision", VILA).
+ * That way nothing is guessed when the data exists, and the name is the plan B.
+ * @param {string|object} modelo the id, or a model of the list (with its raw)
  */
 const VISION = /(?:^|[-_/])(?:vl|vlm|vision)(?:$|[-_/])|vila/i
+const VIENDO = /\b(image|vision|visual|multimodal|vl|vlm)\b|text->image|image->text/
 
-/** Is this model id one that accepts images? */
-export function esModeloVision(id) {
-  return VISION.test(String(id || ''))
+export function esModeloVision(modelo) {
+  const raw = typeof modelo === 'object' ? modelo?.raw : null
+  const metadatos = textosDe(raw)
+  if (metadatos) {
+    // la API lo dice: si entra imagen o es multimodal, ve
+    return VIENDO.test(metadatos)
+  }
+  return VISION.test(String(typeof modelo === 'object' ? modelo?.id : modelo || ''))
 }
 
 /**
  * And does it THINK? A reasoning model answers with its reasoning first
- * (deepseek-r1, qwq, magistral, gpt-oss, glm, kimi, some nemotron...). The
- * API of the list does not say so, so it is read from the id: when in doubt,
- * the control is NOT offered (nothing is forced on a model that has nothing).
+ * (deepseek-r1, qwq, magistral, gpt-oss, glm, kimi, some nemotron...). FIRST
+ * what the API says (supported_parameters, capabilities); when it says nothing
+ * —NVIDIA— the name is read: when in doubt, the control is NOT offered.
+ * @param {string|object} modelo the id, or a model of the list (with its raw)
  */
 const PIENSA = /(?:^|[-_/])(?:r1|qwq|magistral|gpt-oss|reasoning|thinking|glm|kimi|nemotron|openreasoning)(?:$|[-_/])/i
+const PENSANDO = /\b(reasoning|reason|thinking|think|deliberate)\b/
 
-/** Does this model id think (accept a think/variants control)? */
-export function modoPiensa(id) {
-  return PIENSA.test(String(id || ''))
+export function modoPiensa(modelo) {
+  const raw = typeof modelo === 'object' ? modelo?.raw : null
+  const metadatos = textosDe(raw)
+  if (metadatos) return PENSANDO.test(metadatos)
+  return PIENSA.test(String(typeof modelo === 'object' ? modelo?.id : modelo || ''))
 }
 
 // --- NVIDIA NIM -----------------------------------------------------------
@@ -221,7 +278,14 @@ async function errorText(res) {
  * The models an API key can see: the API itself says so (GET /v1/models), so
  * the list is always the real one and needs no catalog. The ones that are not
  * text (embeddings, rerankers, image, audio) are discarded.
- * @returns {Promise<Array<{provider, id, desc}>>}
+ *
+ * Each model carries `raw`: the WHOLE entry the API sent. NVIDIA only sends
+ * {id, object, created, owned_by} (it publishes no modality nor capability),
+ * but other OpenAI-compatible APIs DO send it (OpenRouter sends
+ * architecture.modality, supported_parameters, context_length...). That is why
+ * the raw is kept: the capabilities are READ from it when it has them, instead
+ * of being guessed from the name.
+ * @returns {Promise<Array<{provider, id, desc, raw}>>}
  */
 export async function listModels(providerId, key) {
   const p = providerById(providerId)
@@ -233,8 +297,15 @@ export async function listModels(providerId, key) {
   const data = await res.json()
   const list = Array.isArray(data?.data) ? data.data : []
   return list
-    .map((m) => ({ provider: p.id, id: String(m.id || ''), desc: String(m.owned_by || '') }))
-    .filter((m) => m.id && esModeloDeTexto(m.id))
+    .map((m) => ({
+      provider: p.id,
+      id: String(m.id || ''),
+      desc: String(m.owned_by || ''),
+      // the whole entry as it came: it is where the capabilities live, if the
+      // API says them (NVIDIA does NOT: it only sends id/owned_by)
+      raw: m && typeof m === 'object' ? m : {},
+    }))
+    .filter((m) => m.id && esModeloDeTexto(m.id, m.raw))
     .sort((a, b) => a.id.localeCompare(b.id))
 }
 

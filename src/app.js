@@ -340,7 +340,7 @@ export class App {
       mode: this.store.agent,
       modeColor: this.store.agent === 'plan' ? t.info.plan : t.buttonToggle.onBg,
       // think: solo si el modelo en uso piensa (si no, ni chip ni niveles)
-      think: modoPiensa(this.store.model) ? this.store.think || 'none' : '',
+      think: modoPiensa(this.modeloActual() || this.store.model) ? this.store.think || 'none' : '',
       // the theme and the workspace are not shown at the bottom (they are in
       // the tab bar and the CTRL+G picker); the path and the context used
       // (234K/1M) are ALWAYS there
@@ -1676,6 +1676,16 @@ export class App {
     return detected
   }
 
+  /**
+   * The model in use, WITH what the API said about it (its raw entry): vision
+   * and thinking are read from there when the API sends them, and from the
+   * name only when it does not.
+   */
+  modeloActual() {
+    const clave = `${this.store.provider}/${this.store.model}`
+    return this.modelItems().find((m) => `${m.provider}/${m.id}` === clave) || null
+  }
+
   /** Finds a model by its "provider/id" label or just by id */
   modelFind(name) {
     const q = String(name || '').trim().toLowerCase()
@@ -1804,8 +1814,9 @@ export class App {
         depth,
         color,
         shortcut: marcas,
-        // the ones that accept an image carry their V (see overlays.js)
-        vision: esModeloVision(m.id),
+        // the ones that accept an image carry their V (see overlays.js):
+        // from what the API says, or from the name if it says nothing
+        vision: esModeloVision(m),
       }
     }
 
