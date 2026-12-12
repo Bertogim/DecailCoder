@@ -2901,6 +2901,12 @@ await okAsync('you do not have to click the search: if you type, it goes there',
   await type(app, '\x1b[B\r') // abajo y enter: se elige el encontrado
   assert.equal(app.store.model, 'meta/llama-3.3-70b-instruct')
   assert.equal(app.store.overlay, null)
+  // y la búsqueda se limpió: el picker siguiente abre limpio
+  assert.equal(app.modeloQuery.value, '', 'la búsqueda se quedó vacía')
+  await type(app, '\x04')
+  assert.equal(app.store.overlay.query.value, '', 'y abre limpio')
+  assert.ok(!app.store.overlay.items.every((i) => i.id === 'meta/llama-3.3-70b-instruct'),
+    'la lista vuelve a ser la de siempre')
   forgetApiKey('nvidia')
   app.destroy()
 })

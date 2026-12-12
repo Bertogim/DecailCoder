@@ -1901,6 +1901,10 @@ export class App {
     const clave = `${m.provider}/${m.id}`
     this.prefs.recents = [clave, ...this.prefs.recents.filter((x) => x !== clave)].slice(0, 5)
     savePrefs(this.prefs)
+    // the search is left behind: a picker opens clean, and after choosing there
+    // is nothing to search for
+    this.modeloQuery.value = ''
+    this.modeloQuery.cx = 0
     // a NOTICE: it is read in the chat, but it is not context for the model
     this.store.active?.notice(`switched model to ${clave}`)
     return true
