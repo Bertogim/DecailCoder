@@ -209,6 +209,98 @@ await ok('a connected provider makes the daemon answer over the network', async 
   else process.env.DECAIL_HOME = home
 })
 
+// el fallo que se vio en la calle: el chat pintaba [Image 1] y el modelo
+// contestaba "no has adjuntado ninguna imagen". Con el daemon por medio la
+// imagen se quedaba en el cliente: nunca llegaba al API como image_url
+await ok('una imagen pegada llega al API a través del daemon, con sus bytes', async () => {
+  const home = process.env.DECAIL_HOME
+  process.env.DECAIL_HOME = path.join(tmpdir(), `decail-daemon-img-${process.pid}`)
+  try {
+    rmSync(process.env.DECAIL_HOME, { recursive: true, force: true })
+  } catch { /* new */ }
+  saveApiKey('nvidia', 'nvapi-daemon-img')
+  setFetchImpl(async (url, init = {}) => {
+    if (String(url).endsWith('/v1/models')) {
+      return {
+        ok: true,
+        json: async () => ({ data: [{ id: 'nvidia/nemotron-3.5-super-vl-120b-a12b', owned_by: 'nvidia' }] }),
+      }
+    }
+    ultimoBody = JSON.parse(init.body)
+    const enc = new TextEncoder()
+    let sent = false
+    return {
+      ok: true,
+      body: {
+        getReader: () => ({
+          read: async () =>
+            sent
+              ? { done: true }
+              : ((sent = true), { done: false, value: enc.encode('data: {"choices":[{"delta":{"content":"veo la foto"}}]}\n\ndata: [DONE]\n\n') }),
+        }),
+      },
+    }
+  })
+
+  const c = new BackendClient({ socketPath: SOCKET })
+  assert.ok(await waitFor(() => c._ready, 3000), 'the client connects')
+  c.store.provider = 'nvidia'
+  c.store.model = 'nvidia/nemotron-3.5-super-vl-120b-a12b'
+  assert.ok(await waitFor(() => backend.store.provider === 'nvidia'), 'the daemon knows the provider')
+  const chat = c.store.active
+  chat.clear()
+  // lo que hace el frontend al pegar y darle a ⏎: en la caja queda el
+  // marcador ([Image 1]) dentro del texto, y la imagen viaja Aparte
+  c.send(chat.id, 'mira esta foto\n[Image 1]', [{ mime: 'image/png', data: 'LOSBYTESREALES', bytes: 4096 }])
+  assert.ok(
+    await waitFor(() => !chat.busy && chat.messages.some((m) => m.role === 'assistant'), 8000),
+    'the turn ends',
+  )
+  const respuesta = chat.messages.filter((m) => m.role === 'assistant').at(-1)
+  assert.equal(respuesta.parts.find((p) => p.type === 'text').text, 'veo la foto', 'streamed from the API')
+
+  // LO QUE IMPORTA: el cuerpo del chat completion lleva la imagen de verdad
+  const contenido = ultimoBody?.messages?.at(-1)?.content
+  assert.ok(Array.isArray(contenido), 'the message goes with parts')
+  assert.ok(contenido.some((p) => p.type === 'text' && p.text.includes('[Image 1]')), 'the text says what it is')
+  const imagen = contenido.find((p) => p.type === 'image_url')
+  assert.ok(imagen, 'and the real image goes with it: not just the marker')
+  assert.equal(imagen.image_url.url, 'data:image/png;base64,LOSBYTESREALES', 'with its bytes')
+
+  // y la imagen vuelve también en el snapshot: el historial del frente la tiene
+  const mio = chat.messages.find((m) => m.role === 'user' && m.imgs?.length)
+  assert.ok(mio, 'the snapshot carries the image of the message, not only its marker')
+
+  setFetchImpl(null)
+  forgetApiKey('nvidia')
+  c.store.provider = 'decail'
+  c.store.model = 'decail-1'
+  c.close()
+  try {
+    rmSync(process.env.DECAIL_HOME, { recursive: true, force: true })
+  } catch { /* nothing */ }
+  if (home === undefined) delete process.env.DECAIL_HOME
+  else process.env.DECAIL_HOME = home
+})
+
+// `r` sobre un error: el daemon es el que tiene el turno, así que la pregunta
+// otra vez tiene que viajar también (antes el cliente ni tenía el método)
+await ok('el retry (r) viaja al daemon y allí se reenvía', async () => {
+  const c = new BackendClient({ socketPath: SOCKET })
+  assert.ok(await waitFor(() => c._ready, 3000), 'the client connects')
+  const chat = c.store.active
+  chat.clear()
+  c.store.provider = 'decail'
+  c.store.model = 'decail-1'
+  await waitFor(() => backend.store.provider === 'decail')
+  c.send(chat.id, 'algo que preguntar')
+  assert.ok(await waitFor(() => !chat.busy, 8000), 'the turn ends')
+  assert.equal(await c.retry(chat.id), true, 'the daemon says there was something to ask again')
+  assert.ok(await waitFor(() => chat.busy, 6000), 'and the turn goes out again')
+  assert.ok(await waitFor(() => !chat.busy, 8000), 'and ends')
+  c.close()
+})
+
 await ok('the daemon keeps the state with the frontend gone', async () => {
   const antes = client.store.active.messages.length
   // the frontend leaves: the daemon stays (that is the whole point)

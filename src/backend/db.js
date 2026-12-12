@@ -269,6 +269,10 @@ export function plainMsg(m) {
     time: m.time instanceof Date ? m.time.toISOString() : m.time,
     agent: m.agent ?? null,
     model: m.model ?? null,
+    // las imágenes del mensaje se guardan también: sin ellas, al reabrir el
+    // historial el [Image N] se quedaría en un marcador sin foto (y el `r` no
+    // podría volver a enviarla)
+    imgs: Array.isArray(m.imgs) && m.imgs.length ? m.imgs.map((i) => ({ ...i })) : undefined,
     parts: m.parts.map((p) => ({ ...p })),
   }
 }

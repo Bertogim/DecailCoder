@@ -99,3 +99,7 @@ Se hace **paso a paso**: un paso, una marca, un commit + push con buen mensaje. 
 ## Thinking
 
 - [x] 41. El think como `⠋ Thinking…` en la barra de estado; un clic muestra el pensamiento greyed out, otro clic lo esconde; al acabar, cuánto tardó: `● Thought ● 4.4 seconds` (el guión es un círillo `●`, no un `-`)
+
+## Imágenes de verdad
+
+- [x] 42. **Que la imagen pegada llegue de verdad al modelo** (con el daemon el chat pintaba `[Image 1]` y el modelo decía «no has adjuntado ninguna imagen»): la imagen viaja en el `send`/`enqueue` del cliente, no se cae en el "send now", en el merge ni en el retry (`r`), se guarda en la base de datos (sobrevive al reinicio del daemon) y también viaja en el snapshot

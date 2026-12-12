@@ -361,12 +361,18 @@ export class BackendClient {
     return this.call('seed', [])
   }
 
-  send(chatId, text) {
-    return this.call('send', [chatId, text])
+  /**
+   * Send / enqueue a message. The images pasted with it ([Image N]) travel
+   * ALSO: they are what makes the message arrive as image_url to the models
+   * that see — if they were dropped here the daemon would only get the text of
+   * the marker and the model would answer "you haven't attached an image".
+   */
+  send(chatId, text, imgs = []) {
+    return this.call('send', [chatId, text, imgs])
   }
 
-  enqueue(chatId, text) {
-    return this.call('enqueue', [chatId, text])
+  enqueue(chatId, text, imgs = []) {
+    return this.call('enqueue', [chatId, text, imgs])
   }
 
   sendPending(item) {
@@ -375,6 +381,11 @@ export class BackendClient {
 
   interrupt(chatId) {
     return this.call('interrupt', [chatId])
+  }
+
+  /** `r` on an error: asks again on the daemon (the one that owns the turn) */
+  retry(chatId) {
+    return this.call('retry', [chatId])
   }
 
   closeChat(chatId) {

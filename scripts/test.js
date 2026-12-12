@@ -3324,6 +3324,176 @@ await okAsync('pasting an image on a model that does not see: no image and no ap
   app.destroy()
 })
 
+// ---------------------------------------------------------------------------
+// y las imágenes pegadas NO se caen por el camino: esperan en cola, salen con
+// el "send now", se unen en el merge y reaparecen en el retry
+// ---------------------------------------------------------------------------
+
+/** App con un modelo que VE, una imagen en el portapapeles y el API lento:
+ * así el chat está ocupado y lo que se escribe espera en el panel */
+async function appConImagenYCola() {
+  apiExtra.push({ id: 'nvidia/nemotron-3.5-super-vl-120b-a12b', owned_by: 'nvidia' })
+  apiLento = true
+  const app = makeApp()
+  await app.start()
+  forgetApiKey('nvidia')
+  saveApiKey('nvidia', 'nvapi-test-123')
+  await app.detectModels()
+  await type(app, '/model nvidia/nemotron-3.5-super-vl-120b-a12b\r')
+  setClipboardReader(() => null)
+  setClipboardImageReader(() => ({ mime: 'image/png', data: 'LAFOTO', bytes: 4096 }))
+  // un turno en marcha: lo que venga después espera
+  await type(app, 'explain the architecture to me\r')
+  assert.ok(await waitFor(() => app.store.active.busy === true), 'a turn starts')
+  return app
+}
+
+await okAsync('una imagen encolada con ^⏎ sale al final CON sus bytes', async () => {
+  const app = await appConImagenYCola()
+  try {
+    await type(app, '\x16') // pega la imagen
+    await type(app, 'qué se ve')
+    await type(app, '\x1b[13;5u') // ^⏎: a la cola
+    assert.equal(app.pending.length, 1, 'it waits in the panel')
+    assert.equal(app.pending[0].imgs.length, 1, 'and the image waits WITH it')
+    // sale cuando acaba el turno de delante (el API va lento a propósito)
+    const chat = app.store.active
+    assert.ok(await waitFor(() => app.pending.length === 0 && chat.busy, 15000), 'it goes out')
+    assert.ok(await waitFor(() => !chat.busy, 15000), 'and its own turn ends')
+    assert.ok(await waitFor(() => Array.isArray(lastChatBody?.messages?.at(-1)?.content)), 'the API saw it')
+    const contenido = lastChatBody?.messages?.at(-1)?.content
+    assert.ok(Array.isArray(contenido), 'the answer goes with parts')
+    const imagen = contenido.find((p) => p.type === 'image_url')
+    assert.ok(imagen, 'the queued image made it to the API too')
+    assert.equal(imagen.image_url.url, 'data:image/png;base64,LAFOTO', 'with its bytes')
+  } finally {
+    apiLento = false
+    setClipboardReader(null)
+    setClipboardImageReader(null)
+    apiExtra.length = 0
+    forgetApiKey('nvidia')
+    app.destroy()
+  }
+})
+
+await okAsync('el "send now" de un pendiente no pierde la imagen', async () => {
+  const app = await appConImagenYCola()
+  try {
+    await type(app, '\x16')
+    await type(app, 'qué se ve')
+    await type(app, '\x1b[13;5u')
+    assert.equal(app.pending.length, 1, 'it waits')
+    app.render()
+    const zone = app.pendingZones.find((z) => z.kind === 'send-queued')
+    assert.ok(zone, 'the panel offers to send it now')
+    await type(app, `\x1b[<0;${zone.x + 2};${zone.y + 1}M`)
+    await type(app, `\x1b[<0;${zone.x + 2};${zone.y + 1}m`)
+    assert.equal(app.pending.length, 0, 'it leaves the panel')
+    assert.ok(app.toast && app.toast.text === 'sent now', `notice: ${app.toast?.text}`)
+    assert.ok(await waitFor(() => app.store.active.busy === false, 15000), 'the turn ends')
+    const imagen = lastChatBody?.messages?.at(-1)?.content?.find((p) => p.type === 'image_url')
+    assert.ok(imagen, 'the image went out with it: sending it now is not sending it naked')
+    assert.equal(imagen.image_url.url, 'data:image/png;base64,LAFOTO', 'with its bytes')
+  } finally {
+    apiLento = false
+    setClipboardReader(null)
+    setClipboardImageReader(null)
+    apiExtra.length = 0
+    forgetApiKey('nvidia')
+    app.destroy()
+  }
+})
+
+await okAsync('el merge de dos mensajes con imagen junta también las fotos', async () => {
+  const app = await appConImagenYCola()
+  try {
+    // primera: foto + texto
+    let imagen = { mime: 'image/png', data: 'LAFOTO', bytes: 4096 }
+    await type(app, '\x16')
+    await type(app, 'qué se ve')
+    await type(app, '\x1b[13;5u')
+    // segunda: otra foto (otros bytes) + texto
+    setClipboardImageReader(() => ({ mime: 'image/png', data: 'LAOTRAFOTO', bytes: 2048 }))
+    await type(app, '\x16')
+    await type(app, 'y esto')
+    await type(app, '\x1b[13;5u')
+    assert.equal(app.pending.length, 2, 'both wait')
+    // ⧉, marcar las dos y ✓
+    app.render()
+    const symbol = app.pendingZones.find((z) => z.kind === 'merge')
+    assert.ok(symbol, 'the queue window must have the merge symbol')
+    await type(app, `\x1b[<0;${symbol.x + 1};${symbol.y + 1}M`)
+    for (const f of app.pendingZones.filter((z) => z.kind === 'send-queued')) {
+      await type(app, `\x1b[<0;${f.x + 2};${f.y + 1}M`)
+    }
+    app.render()
+    const confirm = app.pendingZones.find((z) => z.kind === 'confirm')
+    await type(app, `\x1b[<0;${confirm.x + 1};${confirm.y + 1}M`)
+    assert.equal(app.pending.length, 1, 'they are left as one')
+    assert.equal(app.pending[0].imgs.length, 2, 'and BOTH images come along')
+    const chat = app.store.active
+    assert.ok(await waitFor(() => app.pending.length === 0 && chat.busy, 15000), 'and it goes out')
+    assert.ok(await waitFor(() => !chat.busy, 15000), 'and its turn ends')
+    assert.ok(await waitFor(() => Array.isArray(lastChatBody?.messages?.at(-1)?.content)), 'the API saw it')
+    const contenido = lastChatBody?.messages?.at(-1)?.content
+    const fotos = (contenido || []).filter((p) => p.type === 'image_url')
+    assert.equal(fotos.length, 2, 'the two photos travel')
+    assert.deepEqual(fotos.map((p) => p.image_url.url),
+      ['data:image/png;base64,LAFOTO', 'data:image/png;base64,LAOTRAFOTO'],
+      'in order, with their bytes')
+  } finally {
+    setClipboardImageReader(() => ({ mime: 'image/png', data: 'LAFOTO', bytes: 4096 }))
+    apiLento = false
+    setClipboardReader(null)
+    setClipboardImageReader(null)
+    apiExtra.length = 0
+    forgetApiKey('nvidia')
+    app.destroy()
+  }
+})
+
+await okAsync('el retry (r) vuelve a enviar la imagen, no solo su texto', async () => {
+  apiExtra.push({ id: 'nvidia/nemotron-3.5-super-vl-120b-a12b', owned_by: 'nvidia' })
+  const app = makeApp()
+  try {
+    await app.start()
+    forgetApiKey('nvidia')
+    saveApiKey('nvidia', 'nvapi-test-123')
+    await app.detectModels()
+    await type(app, '/model nvidia/nemotron-3.5-super-vl-120b-a12b\r')
+    setClipboardReader(() => null)
+    setClipboardImageReader(() => ({ mime: 'image/png', data: 'LAFOTO', bytes: 4096 }))
+    await type(app, '\x16')
+    // el API falla: queda el error con su retry
+    apiFail = true
+    await type(app, 'qué se ve\r')
+    assert.ok(await waitFor(() => {
+      const ult = app.store.active.messages.at(-1)
+      return ult?.role === 'system' && ult.parts[0]?.level === 'error'
+    }, 8000), 'the error is in the chat')
+    apiFail = false
+    await type(app, 'r') // preguntar otra vez
+    assert.equal(app.buffer.value, '', 'the r did not end up in the box: it was the retry')
+    assert.ok(app.toast && /asking again/.test(app.toast.text), `notice: ${app.toast?.text}`)
+    assert.ok(await waitFor(() => app.store.active.busy, 6000), 'the turn goes out again')
+    assert.ok(await waitFor(() => !app.store.active.busy, 12000), 'and ends')
+    // el retry no duplica el mensaje: lo que se reenvía es el ÚLTIMO user del
+    // historial, y ese es el que tiene que llevar la imagen
+    const user = (lastChatBody?.messages || []).filter((m) => m.role === 'user').at(-1)
+    assert.ok(Array.isArray(user?.content), 'the user message goes with parts')
+    const imagen = user.content.find((p) => p.type === 'image_url')
+    assert.ok(imagen, 'the retry carries the image again')
+    assert.equal(imagen.image_url.url, 'data:image/png;base64,LAFOTO', 'with its bytes')
+  } finally {
+    apiFail = false
+    setClipboardReader(null)
+    setClipboardImageReader(null)
+    apiExtra.length = 0
+    forgetApiKey('nvidia')
+    app.destroy()
+  }
+})
+
 await okAsync('the scroll snaps to messages, softly', async () => {
   const app = makeApp(100, 20)
   await app.start()

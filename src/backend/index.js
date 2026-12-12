@@ -448,7 +448,8 @@ export class Backend {
     this.pending = this.pending.filter((p) => p !== item)
     const chat = this.chatById(item.chatId) || this.store.active
     this.notice('sent now', 'ok')
-    this.deliver(chat, item.text)
+    // con sus imágenes: un "send now" sin ellas es el "no has adjuntado nada"
+    this.deliver(chat, item.text, item.imgs)
   }
 
   /**
@@ -466,7 +467,9 @@ export class Backend {
     if (!ultimo) return false
     const texto = (ultimo.parts || []).map((p) => p.text || '').join('\n').trim()
     if (!texto) return false
-    this.ready.push({ text: texto, chatId: chat.id })
+    // y con las imágenes que traía: preguntar otra vez sin ellas sería volver a
+    // enviar el texto del [Image N] y nada más
+    this.ready.push({ text: texto, chatId: chat.id, imgs: ultimo.imgs })
     this.dispatch()
     this.emit({ type: 'change', reason: 'retry' })
     return true
@@ -490,6 +493,8 @@ export class Backend {
       kind: 'queued',
       chatId: items[0].chatId,
       at: Date.now(),
+      // las imágenes de todos ellos, en orden: [Image 1], [Image 2]… de cada uno
+      imgs: items.flatMap((e) => e.imgs || []),
     }
     this.pending = this.pending.filter((p) => !items.includes(p))
     this.pending.push(merged)

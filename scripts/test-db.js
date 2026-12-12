@@ -229,6 +229,28 @@ await ok('a message accepted and never answered comes back to be sent', async ()
   assert.equal(b2.pending[0].text, 'esta se quedó sin respuesta')
 })
 
+await ok('una foto pegada sigue en el historial al reabrir la sesión', async () => {
+  // sin ella, al reabrir quedaría el [Image N] marcado en el texto y la foto
+  // perdida: el `r` no podría volver a enviarla
+  const dir = carpeta()
+  enHome(dir)
+  const b1 = new Backend()
+  b1.seed()
+  const chat = b1.store.active
+  b1.send(chat.id, 'mira esta foto', [{ mime: 'image/png', data: 'LAFOTOENBASE64', bytes: 4096 }])
+  await new Promise((r) => setTimeout(r, 1500))
+  b1.close() // a clean exit: everything is saved
+
+  const b2 = new Backend()
+  assert.equal(b2.restore(), true, 'something was recovered')
+  const c2 = b2.store.chats.find((c) => c.id === chat.id)
+  const mio = c2.messages.filter((m) => m.role === 'user').at(-1)
+  assert.ok(Array.isArray(mio.imgs) && mio.imgs.length === 1, 'the photo comes back with the message')
+  assert.equal(mio.imgs[0].mime, 'image/png', 'with its type')
+  assert.equal(mio.imgs[0].data, 'LAFOTOENBASE64', 'with its bytes')
+  assert.equal(b2.retry(c2.id), true, 'and there is something to ask again: the message with its photo')
+})
+
 await ok('with nothing saved the demo state is seeded as always', async () => {
   const dir = carpeta()
   enHome(dir)

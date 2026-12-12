@@ -46,6 +46,10 @@ export function serializeStore(store, backend) {
         time: m.time instanceof Date ? m.time.toISOString() : m.time,
         agent: m.agent,
         model: m.model,
+        // las imágenes pegadas con el mensaje viajan TAMBIÉN (son JSON: mime +
+        // base64 + bytes): son lo que el motor convierte en image_url. Sin
+        // ellas el snapshot dejaría el [Image N] como texto huérfano
+        imgs: Array.isArray(m.imgs) ? m.imgs.map((i) => ({ ...i })) : undefined,
         parts: m.parts.map((p) => ({ ...p })),
       })),
     })),
